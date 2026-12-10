@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'functions/lib', 'functions/node_modules']),
+  globalIgnores(['dist', 'functions/lib', 'functions/node_modules', 'api/connector.js']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [
@@ -28,7 +28,7 @@ export default defineConfig([
   },
   {
     // Cloud Functions run on Node.
-    files: ['functions/**/*.{js,mjs}'],
+    files: ['functions/**/*.{js,mjs}', 'connector/**/*.{js,mjs}'],
     languageOptions: { globals: globals.node },
   },
   {

@@ -1,5 +1,23 @@
 # Todo
 
+## Done, uncommitted (2026-12-10): APEX connector for Claude / Claude Duet (remote MCP on Vercel)
+
+Goal (user): connect the app to Claude so Claude Duet can read and act on it. User has a paid Claude plan.
+Decisions (user, Q&A): host on Vercel next to the site; read + write with My Assistant's tiers.
+- [x] connector/src: handler (routes), oauth (metadata, DCR, Google sign-in page, code+PKCE, refresh), mcp (SDK
+      Server, stateless Streamable HTTP, JSON responses), store (firebase-admin, transaction per write), tokens (HS256).
+- [x] Tools = assistantTools TOOLS (28) + get_today (widget snapshot minus colors). Gemini schema -> JSON Schema.
+      Annotations: read=readOnly, confirm=destructive. TZ from pushSettings/widget timezone.
+- [x] Writes logged in gameOfLife_assistantActivity ("… (via Claude)", source:'claude') -> undo from My Assistant.
+- [x] api/connector.js = generated bundle (npm run build:connector), vercel.json rewrites, eslint ignores bundle.
+- [x] connector/README.md: setup (Vercel env FIREBASE_SERVICE_ACCOUNT + CONNECTOR_SECRET, add URL in Claude.ai).
+- Verified: 24-step end-to-end test with fake firebase-admin + official MCP client (discovery, DCR, redirect
+  allowlist, PKCE, code reuse, refresh, token-type confusion, 29 tools, get_today in user TZ, writes + activity,
+  other user untouched); real bundle imports; lint 0 on connector; vite build ok.
+- Not verified: live Vercel deploy, real Google sign-in popup, Claude.ai connecting, Duet picking it up,
+  sign-in page visuals (browser pane can't screenshot local files).
+- Open: Duet custom-connector support unconfirmed in docs. connectorCodes docs (one per sign-in) never cleaned up.
+
 ## Done, uncommitted (2026-11-11): Calendar tasks in the sidebar + drop a task into a block
 
 Problem (user): tasks showed as chips above the week grid; wanted them in the sidebar, and to put a task into an existing block.

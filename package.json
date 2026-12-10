@@ -7,11 +7,14 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:connector": "node connector/build.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.44.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "firebase": "^12.13.0",
+    "firebase-admin": "^14.6.0",
     "framer-motion": "^14.3.0",
     "lucide-react": "^0.575.0",
     "react": "^19.2.0",
