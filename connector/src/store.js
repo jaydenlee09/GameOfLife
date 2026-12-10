@@ -4,7 +4,6 @@
 
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { getAuth } from 'firebase-admin/auth';
 import { applySliceOp } from '../../src/utils/assistantTools';
 import { normalizeGoal } from '../../src/utils/goalUtils';
 
@@ -43,7 +42,7 @@ export const firebase = () => {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT is not set');
   const app = getApps()[0] || initializeApp({ credential: cert(JSON.parse(raw)) });
-  cached = { db: getFirestore(app), auth: getAuth(app) };
+  cached = { db: getFirestore(app) };
   return cached;
 };
 

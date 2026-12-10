@@ -4,13 +4,34 @@
 // for tokens with PKCE. "Logging in" is the app's own Firebase Google sign-in, so a
 // token only ever reaches the data of the person who signed in.
 
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { sign, verify, randomId, pkceMatches } from './tokens';
-import { firebase, redeemCodeOnce } from './store';
+import { redeemCodeOnce } from './store';
 
 const CODE_TTL = 5 * 60;
 const ACCESS_TTL = 60 * 60;
 const REFRESH_TTL = 90 * 24 * 60 * 60;
 const FIREBASE_WEB_SDK = 'https://www.gstatic.com/firebasejs/12.13.0';
+
+// Firebase ID tokens are checked against Google's published keys directly.
+// (firebase-admin/auth can't be used: it require()s the ESM-only jose package,
+// which Vercel's Node loader refuses.)
+const FIREBASE_JWKS = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
+
+/** { uid, email } for a valid Firebase ID token of this project, else throws. */
+const verifyFirebaseIdToken = async (idToken) => {
+  const projectId = process.env.VITE_FIREBASE_PROJECT_ID;
+  if (!projectId) throw new Error('VITE_FIREBASE_PROJECT_ID is not set');
+  const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
+    algorithms: ['RS256'],
+    issuer: `https://securetoken.google.com/${projectId}`,
+    audience: projectId,
+    maxTokenAge: '1h',
+  });
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) throw new Error('Bad subject');
+  if (typeof payload.auth_time === 'number' && payload.auth_time * 1000 > Date.now() + 60_000) throw new Error('Bad auth_time');
+  return { uid: payload.sub, email: payload.email };
+};
 
 // Where a code may be sent. Claude's callbacks, plus localhost for MCP Inspector.
 const DEFAULT_REDIRECT_HOSTS = ['claude.ai', 'claude.com', 'localhost', '127.0.0.1'];
@@ -189,7 +210,7 @@ export const authorizePost = async (params, origin) => {
   }
   let decoded;
   try {
-    decoded = await firebase().auth.verifyIdToken(String(params.id_token || ''), true);
+    decoded = await verifyFirebaseIdToken(String(params.id_token || ''));
   } catch {
     return { status: 401, html: errorPage('Google sign-in could not be verified. Go back and try again.') };
   }
@@ -236,12 +257,6 @@ export const token = async (body, origin) => {
     const refresh = verify(body.refresh_token, 'refresh');
     if (!refresh || refresh.aud !== `${origin}/mcp`) return tokenError('invalid_grant', 'Refresh token is invalid or expired');
     if (body.client_id && body.client_id !== refresh.cid) return tokenError('invalid_grant', 'Client mismatch');
-    try {
-      const user = await firebase().auth.getUser(refresh.uid);
-      if (user.disabled) return tokenError('invalid_grant', 'Account disabled');
-    } catch {
-      return tokenError('invalid_grant', 'Account not found');
-    }
     return issueTokens(refresh.uid, refresh.cid, origin);
   }
   return tokenError('unsupported_grant_type');

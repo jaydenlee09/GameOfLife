@@ -2152,7 +2152,6 @@ var buildWidgetSnapshot = (state, now) => {
 init_define_import_meta_env();
 import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-import { getAuth } from "firebase-admin/auth";
 var STATE_KEYS = {
   user: "gameOfLife_user",
   todos: "gameOfLife_todos",
@@ -2185,7 +2184,7 @@ var firebase = () => {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT is not set");
   const app = getApps()[0] || initializeApp({ credential: cert(JSON.parse(raw)) });
-  cached = { db: getFirestore(app), auth: getAuth(app) };
+  cached = { db: getFirestore(app) };
   return cached;
 };
 var dataDoc = (db, uid, key) => db.doc(`users/${uid}/data/${key}`);
@@ -2329,6 +2328,7 @@ var createServer = (uid) => {
 
 // connector/src/oauth.js
 init_define_import_meta_env();
+import { createRemoteJWKSet, jwtVerify } from "jose";
 
 // connector/src/tokens.js
 init_define_import_meta_env();
@@ -2378,6 +2378,20 @@ var CODE_TTL = 5 * 60;
 var ACCESS_TTL = 60 * 60;
 var REFRESH_TTL = 90 * 24 * 60 * 60;
 var FIREBASE_WEB_SDK = "https://www.gstatic.com/firebasejs/12.13.0";
+var FIREBASE_JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
+var verifyFirebaseIdToken = async (idToken) => {
+  const projectId = process.env.VITE_FIREBASE_PROJECT_ID;
+  if (!projectId) throw new Error("VITE_FIREBASE_PROJECT_ID is not set");
+  const { payload } = await jwtVerify(idToken, FIREBASE_JWKS, {
+    algorithms: ["RS256"],
+    issuer: `https://securetoken.google.com/${projectId}`,
+    audience: projectId,
+    maxTokenAge: "1h"
+  });
+  if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 128) throw new Error("Bad subject");
+  if (typeof payload.auth_time === "number" && payload.auth_time * 1e3 > Date.now() + 6e4) throw new Error("Bad auth_time");
+  return { uid: payload.sub, email: payload.email };
+};
 var DEFAULT_REDIRECT_HOSTS = ["claude.ai", "claude.com", "localhost", "127.0.0.1"];
 var redirectHosts = () => process.env.CONNECTOR_REDIRECT_HOSTS ? process.env.CONNECTOR_REDIRECT_HOSTS.split(",").map((h) => h.trim()).filter(Boolean) : DEFAULT_REDIRECT_HOSTS;
 var isAllowedRedirect = (uri) => {
@@ -2539,7 +2553,7 @@ var authorizePost = async (params, origin) => {
   }
   let decoded;
   try {
-    decoded = await firebase().auth.verifyIdToken(String(params.id_token || ""), true);
+    decoded = await verifyFirebaseIdToken(String(params.id_token || ""));
   } catch {
     return { status: 401, html: errorPage("Google sign-in could not be verified. Go back and try again.") };
   }
@@ -2582,12 +2596,6 @@ var token = async (body, origin) => {
     const refresh = verify(body.refresh_token, "refresh");
     if (!refresh || refresh.aud !== `${origin}/mcp`) return tokenError("invalid_grant", "Refresh token is invalid or expired");
     if (body.client_id && body.client_id !== refresh.cid) return tokenError("invalid_grant", "Client mismatch");
-    try {
-      const user = await firebase().auth.getUser(refresh.uid);
-      if (user.disabled) return tokenError("invalid_grant", "Account disabled");
-    } catch {
-      return tokenError("invalid_grant", "Account not found");
-    }
     return issueTokens(refresh.uid, refresh.cid, origin);
   }
   return tokenError("unsupported_grant_type");

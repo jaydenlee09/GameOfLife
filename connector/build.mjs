@@ -25,7 +25,7 @@ await build({
   target: 'node22',
   format: 'esm',
   // Real npm packages stay as imports; Vercel installs them from package.json.
-  external: ['firebase-admin', 'firebase-admin/*', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*'],
+  external: ['firebase-admin', 'firebase-admin/*', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*', 'jose'],
   plugins: [stubLucide],
   // Client-only code paths read Vite env vars; the server never calls them.
   define: { 'import.meta.env': '{}' },
