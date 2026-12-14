@@ -11,13 +11,14 @@ import TimerPage from './components/TimerPage'
 import LevelUpModal from './components/LevelUpModal'
 import ScoreBumpToast from './components/ScoreBumpToast'
 import DailyLogPage from './components/DailyLogPage'
-import { updateXpBank, getXpStatus, getXpSeries, daysThatBuiltLevel } from './utils/xpUtils'
+import { updateXpBank, getXpStatus, getXpSeries, daysThatBuiltLevel, makeActivityEvent, addActivityEvent } from './utils/xpUtils'
 import RANK_TIERS from './utils/rankMeta'
 import { computeRankStatus, computeDailyScore } from './utils/scoreUtils'
 import { hasEnoughForPatterns } from './utils/logPatterns'
 import RankChangeModal from './components/RankChangeModal'
-import { calcStreakXp } from './utils/habitUtils'
+import { setHabitDay } from './utils/habitUtils'
 import CalendarPage from './components/CalendarPage'
+import LinkedTasksPrompt from './components/calendar/LinkedTasksPrompt'
 import AssistantDrawer from './components/AssistantDrawer'
 import { refreshPushToken, listenForegroundPushes, subscribePushState } from './services/pushService'
 import { subscribeWidgetSettings, publishWidgetSnapshot, syncWidgetTimezone } from './services/widgetService'
@@ -38,7 +39,7 @@ import BrainDumpPage from './components/BrainDumpPage'
 import FocusMode from './components/FocusMode'
 import DayPlanner from './components/DayPlanner'
 import { getTool, applySliceOp } from './utils/assistantTools'
-import { checkInBlock, completeTask, findBlockInstance, undoSkippedBlock } from './utils/completionUtils'
+import { checkInBlock, completeTask, findBlockInstance } from './utils/completionUtils'
 import { pruneDoneTasks } from './utils/taskUtils'
 import { ALT_PAGE_KEYS, IS_MAC, shortcutKeyOf } from './utils/navUtils'
 import { computeAchievementData, checkAchievements, ACHIEVEMENTS } from './utils/achievementsMeta'
@@ -671,21 +672,8 @@ function App() {
   // removed a task logged one event per stat, so older entries may repeat a `ref`.
   // New events carry stat 'xp'; older ones keep the stat they were paid to.
   const logXpEvent = useCallback((amount, source = 'manual', label = '', { ref } = {}) => {
-    const today = getLocalDateKey(0);
-    const event = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      ts: Date.now(),
-      date: today,
-      stat: 'xp',
-      amount,
-      source,
-      label,
-      ...(ref != null ? { ref } : {}),
-    };
-    setXpLog(prev => {
-      const next = [event, ...prev];
-      return next.length > 500 ? next.slice(0, 500) : next;
-    });
+    const event = makeActivityEvent(amount, source, label, { ref });
+    setXpLog(prev => addActivityEvent(prev, event));
     // Keep a monotonic lifetime task count (the xpLog itself is capped at 500 and
     // rotates, so it can't be trusted for "lifetime" achievement thresholds).
     if (amount > 0 && source === 'task') {
@@ -702,20 +690,13 @@ function App() {
     logXpEvent(amount, meta.source || 'manual', meta.label || '', meta);
   }, [logXpEvent]);
 
-  // Toggle a habit for a given day, logging/unlogging the same streak amount as the
-  // Tasks page (shared via habitUtils). Lets the daily check-in and the Tasks page stay in sync.
+  // Toggle a habit for a given day, logging/unlogging its streak amount (shared via
+  // habitUtils with the Claude connector's log_habit, so both count the same).
   const handleToggleHabitDay = useCallback((habitId, dateStr) => {
     const habit = habits.find(h => h.id === habitId);
     if (!habit) return;
-    const history = { ...(habit.history || {}) };
-    if (history[dateStr]) {
-      const xp = calcStreakXp(history, dateStr); // streak still includes this day
-      delete history[dateStr];
-      logActivity(-xp, { source: 'habit', label: habit.name || habit.text });
-    } else {
-      history[dateStr] = true;
-      logActivity(calcStreakXp(history, dateStr), { source: 'habit', label: habit.name || habit.text });
-    }
+    const { history, amount } = setHabitDay(habit, dateStr, !habit.history?.[dateStr]);
+    logActivity(amount, { source: 'habit', label: habit.name || habit.text });
     setHabits(prev => prev.map(h => h.id === habitId ? { ...h, history } : h));
   }, [habits, logActivity]);
 
@@ -872,6 +853,9 @@ function App() {
   // Which React setter each agent op `collection` writes to (see assistantTools.js).
   const assistantSetters = useMemo(() => ({
     todos: setTodos,
+    habits: setHabits,
+    logs: setLogs,
+    xpLog: setXpLog,
     calendarEvents: setCalendarEvents,
     quickEvents: setQuickEvents,
     brainDumpNotes: setBrainDumpNotes,
@@ -943,22 +927,24 @@ function App() {
     });
   }, []);
 
+  // Set while asking "also complete its tasks?" for a block just marked done.
+  const [linkedPrompt, setLinkedPrompt] = useState(null);
+
   // Every block check-in (Calendar, Home, focus debrief) lands here: same XP rules
-  // everywhere, and a task block marked done completes its task too. No-phone block
-  // instances (`_noPhone`) check in the same way but live in their own list.
+  // everywhere, and a block marked done asks about the open tasks linked to it. No-phone
+  // block instances (`_noPhone`) check in the same way but live in their own list.
   const checkInBlockInstance = (ev, status, reason = null) => {
     const res = checkInBlock(ev, status, { reason });
     if (!res) return null;
     if (res.award) logActivity(res.award.amount, res.award);
     if (ev._noPhone) { setNoPhoneBlocks(res.update); return res.xp; }
     setCalendarEvents(res.update);
-    if (res.taskId != null) completeTaskById(res.taskId);
+    const linked = new Set(res.linkedTaskIds.map(String));
+    const open = todos.filter(t => linked.has(String(t.id)) && !t.completed);
+    setLinkedPrompt(open.length ? { title: ev.title, tasks: open.map(t => ({ id: t.id, text: t.text })) } : null);
     return res.xp;
   };
-  const undoNoPhoneSlip = (ev) => {
-    const update = undoSkippedBlock(ev);
-    if (update) setNoPhoneBlocks(update);
-  };
+  const undoNoPhoneSlip = (ev) => checkInBlockInstance(ev, 'pending');
   const completeBlockById = (blockId, dateKey) =>
     checkInBlockInstance(findBlockInstance(calendarEvents, blockId, dateKey), 'done');
   const completeTaskById = (taskId) => {
@@ -1464,6 +1450,14 @@ function App() {
           onCommentSaved={saveFocusComment}
           onCompleteBlock={completeBlockById}
           onCompleteTask={completeTaskById}
+        />
+      )}
+      {linkedPrompt && (
+        <LinkedTasksPrompt
+          blockTitle={linkedPrompt.title}
+          tasks={linkedPrompt.tasks}
+          onComplete={(ids) => { ids.forEach(completeTaskById); setLinkedPrompt(null); }}
+          onClose={() => setLinkedPrompt(null)}
         />
       )}
       {plannerDate && (

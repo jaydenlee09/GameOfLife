@@ -6,7 +6,7 @@ import {
   toDateKey, parseDateKey, buildDayEventTargetMs, expandEventsForDates, isInstanceCompleted,
   getPlanKept, getPendingCheckIns,
 } from './calendarUtils';
-import { computeDailyScore, scoreWeights, STREAK_THRESHOLD } from './scoreUtils';
+import { computeDailyScore, isLogFilled, scoreWeights, STREAK_THRESHOLD } from './scoreUtils';
 import { countTaskCompletions } from './taskUtils';
 
 const EVENING_FROM = 20;
@@ -131,7 +131,7 @@ export const getNextMove = (inputs, now) => {
   const sleepLogged = healthLog?.[todayKey]?.sleepHours != null;
   const screentimeLogged = healthLog?.[todayKey]?.screentimeHours != null;
   const entry = logs?.[todayKey];
-  const logFilled = !!entry && ((entry.emotions?.length > 0) || entry.proud?.some((p) => p?.trim()));
+  const logFilled = isLogFilled(entry, todayKey);
   const commitment = getYesterdayCommitment(logs, commitmentArchive, now);
 
   const moves = [];
@@ -171,7 +171,7 @@ export const getNextMove = (inputs, now) => {
 export const getCloseDaySteps = ({ logs, logReviews }, now) => {
   const todayKey = toDateKey(now);
   const entry = logs?.[todayKey];
-  const logFilled = !!entry && ((entry.emotions?.length > 0) || entry.proud?.some((p) => p?.trim()));
+  const logFilled = isLogFilled(entry, todayKey);
   return [
     { key: 'log', label: 'Fill in your Daily Log', done: logFilled },
     { key: 'commitment', label: 'Set tomorrow’s commitment', done: !!entry?.commitment?.trim() },

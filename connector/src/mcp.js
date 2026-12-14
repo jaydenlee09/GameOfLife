@@ -1,21 +1,24 @@
 // ─── MCP server: My Assistant's tools, served to Claude ───────────────────────
-// Every tool is the exact one My Assistant uses (src/utils/assistantTools.js), so
-// Claude follows the same rules: it never grants XP, and every write is logged in
-// My Assistant → Activity with an undo. Tiers map to MCP annotations:
+// Every tool comes from src/utils/assistantTools.js: the exact ones My Assistant uses,
+// plus two only Claude gets (log_habit, add_journal_entry). Every write goes through
+// the app's own rules and is logged in My Assistant → Activity with an undo. Tiers map to MCP annotations:
 //   read    → readOnlyHint
 //   auto    → additive write (applied straight away, undoable)
 //   confirm → destructiveHint (edits/moves/deletes: Claude asks the user first)
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { TOOLS, getTool } from '../../src/utils/assistantTools';
+import { CONNECTOR_TOOLS, describeBlocksOn } from '../../src/utils/assistantTools';
 import { buildWidgetSnapshot } from '../../src/utils/widgetSnapshot';
+import { getLocalDateKey } from '../../src/utils/scoreUtils';
 import { loadState, commitOp } from './store';
 
 const INSTRUCTIONS = `APEX is the user's personal life-tracking app (tasks, calendar time blocks, goals, habits, Daily Log journal, health, Daily Score and rank).
 Start with get_today for a quick picture of the day, then the get_* tools for detail.
-Write tools change the user's real data. Additive ones (create_*, add_*, remember) apply immediately; every change can be undone in the app under My Assistant → Activity.
+Write tools change the user's real data. Additive ones (create_*, add_*, log_habit, remember) apply immediately; every change can be undone in the app under My Assistant → Activity.
 Tools marked destructive (update_*, move_*, delete_*, forget, set_north_star) change or remove existing data: always ask the user and get a yes before calling them.
+Time blocks have a status: pending, done, partly or skipped. slipped: true means it didn't happen (skipped, or it ended while still pending).
+log_habit and add_journal_entry count toward the Daily Score, so only record what the user says they did or wrote.
 Ids come from the get_* tools; never guess one. Dates are YYYY-MM-DD in the user's timezone.`;
 
 // Gemini's OpenAPI-subset schema (type: 'STRING', …) → JSON Schema (type: 'string', …).
@@ -45,7 +48,7 @@ const annotationsFor = (tier, name) => ({
 // Extra read tool: the same at-a-glance summary as the Lock Screen widget.
 const GET_TODAY = {
   name: 'get_today',
-  description: "Today at a glance: Daily Score so far, streak and what's needed to hit today's threshold, rank, the next calendar items, Top tasks, habits not done yet, the suggested next move, and Close the Day progress. Call this first.",
+  description: "Today at a glance: Daily Score so far, streak and what's needed to hit today's threshold, rank, all of today's time blocks with their status and linked tasks (slipped: true = it didn't happen), the next calendar items, Top tasks, habits not done yet, the suggested next move, and Close the Day progress. Call this first.",
   inputSchema: { type: 'object', properties: {} },
   annotations: annotationsFor('read', 'get_today'),
 };
@@ -58,7 +61,7 @@ const stripColors = (value) => {
 
 export const listTools = () => [
   GET_TODAY,
-  ...TOOLS.map((tool) => ({
+  ...CONNECTOR_TOOLS.map((tool) => ({
     name: tool.name,
     description: tool.description,
     inputSchema: tool.parameters ? toJsonSchema(tool.parameters) : { type: 'object', properties: {} },
@@ -84,10 +87,11 @@ export const callTool = async (uid, name, args = {}) => {
 
   if (name === 'get_today') {
     const { v: _v, generatedAt: _g, ...snapshot } = buildWidgetSnapshot(state, new Date());
-    return text({ ...stripColors(snapshot), timezone: timezone || 'unknown (server time)' });
+    const todaysBlocks = describeBlocksOn(state, [getLocalDateKey(0)]);
+    return text({ ...stripColors({ ...snapshot, todaysBlocks }), timezone: timezone || 'unknown (server time)' });
   }
 
-  const tool = getTool(name);
+  const tool = CONNECTOR_TOOLS.find((t) => t.name === name);
   if (!tool) return text(`Unknown tool: ${name}`, true);
   try {
     if (tool.tier === 'read') return text(tool.run(args, { state }));

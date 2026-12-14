@@ -61,6 +61,57 @@ export const normalizeBonusTask = (task = {}, index = 0) => ({
   ...(task.taskId != null ? { taskId: task.taskId } : {}),
 });
 export const cloneBonusTasks = (bonusTasks = []) => bonusTasks.map((task, index) => normalizeBonusTask(task, index));
+// ─── Tasks linked to a block ─────────────────────────────────────────────────
+// A block links to tasks two ways: it was made from one (`plan.taskId`), or tasks were
+// added to its task list (a bonus task's `taskId`). These helpers treat both the same.
+
+/** Ids of every task linked to this block, without repeats. */
+export const linkedTaskIds = (ev) => {
+  const ids = [ev.plan?.taskId, ...(ev.bonusTasks || []).map((t) => t.taskId)].filter((id) => id != null);
+  return ids.filter((id, i) => ids.findIndex((other) => String(other) === String(id)) === i);
+};
+
+/** A real task as a row in a block's task list. */
+export const linkedBlockTask = (task) => normalizeBonusTask({
+  id: `task-${task.id}`, title: (task.text || 'Task').trim().slice(0, 80), taskId: task.id,
+});
+
+/**
+ * The block with exactly `tasks` ([{ id, text }]) linked. Rows already there keep
+ * their state, and plain block tasks (no `taskId`) are never touched.
+ */
+export const withLinkedTasks = (ev, tasks) => {
+  const wanted = new Set(tasks.map((t) => String(t.id)));
+  const rows = (ev.bonusTasks || []).filter((t) => t.taskId == null || wanted.has(String(t.taskId)));
+  const dropPlanTask = ev.plan?.taskId != null && !wanted.has(String(ev.plan.taskId));
+  const kept = { ...ev, bonusTasks: rows, ...(dropPlanTask ? { plan: unlinkPlanTask(ev.plan) } : {}) };
+  const have = new Set(linkedTaskIds(kept).map(String));
+  return { ...kept, bonusTasks: [...rows, ...tasks.filter((t) => !have.has(String(t.id))).map(linkedBlockTask)] };
+};
+
+/** A block's `plan` without its task: from then on it's a plain event. */
+export const unlinkPlanTask = (plan) => {
+  const { taskId: _task, ...rest } = plan;
+  return { ...rest, kind: 'event' };
+};
+
+/** Whether a block's own task row is ticked for this instance (repeating blocks keep a tick per day). */
+export const isBonusTaskCompleted = (task, ev) => {
+  if (ev.recurrence === 'none' || !ev.recurrence) return Boolean(task.completed);
+  return Boolean(task.completedDates?.includes(ev._instanceDate));
+};
+
+/**
+ * The tasks linked to a block instance as [{ id, title, completed }], with each task's
+ * current text. A task no longer in the list (done and cleared out) falls back to its row.
+ */
+export const getLinkedTasks = (ev, todos) => linkedTaskIds(ev).map((id) => {
+  const task = (todos || []).find((t) => String(t.id) === String(id));
+  const row = (ev.bonusTasks || []).find((t) => String(t.taskId) === String(id));
+  if (!task && !row) return null;
+  return { id, title: task?.text || row.title, completed: Boolean(task?.completed || (row && isBonusTaskCompleted(row, ev))) };
+}).filter(Boolean);
+
 export const normalizeEvent = (ev = {}) => ({
   ...ev,
   subEvents: cloneSubEvents(ev.subEvents || []),
@@ -103,7 +154,8 @@ export const isInstanceCompleted = (ev) => {
 };
 
 // ─── Block check-ins ──────────────────────────────────────────────────────────
-// After a block ends you say how it went: done, partly or skipped (with a reason).
+// A block is pending until you say how it went: done, partly or skipped (with an
+// optional reason). Pending is simply no stored answer, so it's every block's default.
 // One-off blocks keep that answer in `outcome`; recurring ones in `outcomes[date]`,
 // mirroring `completed` / `completedDates`. Done and Partly still set those, so
 // every "is this block finished" check elsewhere keeps working; a block completed
@@ -251,8 +303,7 @@ export const taskBlockInstances = (calendarEvents, dateKeys) => {
     .sort((a, b) => a._instanceDate.localeCompare(b._instanceDate)
       || (a.startHour * 60 + a.startMin) - (b.startHour * 60 + b.startMin));
   for (const ev of instances) {
-    const ids = [ev.plan?.taskId, ...ev.bonusTasks.map((t) => t.taskId)].filter((id) => id != null);
-    for (const id of ids) if (!map.has(String(id))) map.set(String(id), ev);
+    for (const id of linkedTaskIds(ev)) if (!map.has(String(id))) map.set(String(id), ev);
   }
   return map;
 };

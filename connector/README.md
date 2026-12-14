@@ -3,9 +3,13 @@
 Lets Claude (claude.ai, the Desktop app, and Claude Duet if it picks up your Claude.ai connectors) read and
 change your APEX data. It's a remote MCP server running as a Vercel function next to the site.
 
-- **Tools:** the same 28 tools My Assistant uses (`src/utils/assistantTools.js`), plus `get_today`. Reads are
-  free. Adds (tasks, blocks, notes, milestones, goals, memories) apply straight away. Edits, moves and deletes are
-  marked destructive, so Claude asks you first. Claude can never grant XP.
+- **Tools:** 32. The same ones My Assistant uses (`src/utils/assistantTools.js`), plus `get_today`, `log_habit` and
+  `add_journal_entry`, which only Claude gets. Reads are free. Adds (tasks, blocks, notes, milestones, goals, memories,
+  habit ticks, journal text) apply straight away. Edits, moves and deletes are marked destructive, so Claude asks you first.
+- **Score:** Claude has no way to grant XP directly. A habit it ticks or a journal entry it adds counts toward the Daily
+  Score exactly as if you had done it in the app.
+- **Blocks:** `get_today` and `get_calendar` give each time block a `status` (pending / done / partly / skipped), `slipped`
+  when it ended without being done, and its `linkedTasks`.
 - **Undo:** every change Claude makes is logged in **My Assistant → Activity** ("… (via Claude)") with an Undo.
 - **Sign-in:** OAuth. Claude sends you to `/oauth/authorize`, you sign in with the same Google account as APEX,
   and the token only reaches that account's data.

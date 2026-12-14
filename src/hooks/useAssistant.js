@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runAssistantTurn, geminiGenerate, geminiGenerateJson, asBackground, isDailyQuotaError } from '../utils/assistantUtils';
 import { generateLogReview, upsertReview, reviewToChatText } from '../utils/logReview';
-import { getTool, applySliceOp, undoBlocker } from '../utils/assistantTools';
+import { getTool, applySliceOp, flattenOp, undoBlocker } from '../utils/assistantTools';
 import { generateDayPlan, planToEvents, fromMinutes } from '../utils/dayPlanner';
 import { generateHomeBrief } from '../utils/homeBrief';
 import { sortTitlesIntoCategories } from '../utils/blockCategories';
@@ -71,9 +71,11 @@ export default function useAssistant({ state, setters, setChatHistory, setActivi
   const [error, setError] = useState(null);
 
   const commitOp = useCallback((op) => {
-    const setter = setters[op.collection];
-    if (!setter) throw new Error(`No setter for ${op.collection}`);
-    setter((prev) => applySliceOp(prev, op));
+    flattenOp(op).forEach((one) => {
+      const setter = setters[one.collection];
+      if (!setter) throw new Error(`No setter for ${one.collection}`);
+      setter((prev) => applySliceOp(prev, one));
+    });
   }, [setters]);
 
   const recordActivity = useCallback((entries) => {

@@ -12,28 +12,64 @@
 // mid-turn can't drift from what actually gets committed — and undo is just
 // applying the inverse op.
 //
-// XP stays earned: no tool completes tasks, ticks habits, completes calendar blocks
-// or resolves commitments, and undo refuses to remove anything XP was already
-// earned on.
+// XP stays earned: My Assistant never completes tasks, ticks habits, completes calendar
+// blocks or resolves commitments, and undo refuses to remove anything XP was already
+// earned on. CONNECTOR_TOOLS (Claude connector only) can check off a habit or write in the
+// Daily Log, through the same helpers the app uses, when the user says they did it.
 
-import { expandEventsForDates, isInstanceCompleted, getBlockOutcome } from './calendarUtils';
+import {
+  expandEventsForDates, normalizeEvent, getBlockOutcome, blockEndMs, getLinkedTasks, linkedTaskIds, withLinkedTasks, PLAN_KEPT_START,
+} from './calendarUtils';
 import {
   computeDailyScore, computeDailyScoreHistory, computeRankStatus, getLocalDateKey, shiftDateKey, STREAK_THRESHOLD,
 } from './scoreUtils';
-import { getHabitStreak } from './habitUtils';
+import { getHabitStreak, setHabitDay } from './habitUtils';
+import { makeActivityEvent, addActivityEvent } from './xpUtils';
 import { getGoalProgress, getGoalActivity, getGoalStatus, getGoalPace, paceLabel, daysLeft, makeGoal } from './goalUtils';
 import { ACHIEVEMENTS } from './achievementsMeta';
-import { CATEGORY_IDS, CATEGORY_GUIDE, aiCategoryFields } from './blockCategories';
+import { CATEGORY_IDS, CATEGORY_GUIDE, aiCategoryFields, isHexColor } from './blockCategories';
 import { carriedDays, isTop } from './taskUtils';
 import { tagsOf, resolveTags, knownTags, TAGS_PER_TASK } from './taskTags';
 import { describeMorning } from './morningJournal';
 
-// How the user said a block went, when it wasn't simply done ("partly", "skipped: Distracted").
+// How the user said a no-phone block went, when it wasn't simply done ("partly", "skipped: Distracted").
 const checkInOf = (ev) => {
   const o = getBlockOutcome(ev);
   if (!o || o.status === 'done') return null;
   return o.reason ? `${o.status}: ${o.reason}` : o.status;
 };
+
+/**
+ * One time block as the tools report it. `status` is pending until the user answers;
+ * `slipped` marks the ones that didn't happen: skipped, or ended with no answer. A
+ * whole repeating series (no `_instanceDate`) has a status per day, so it gets none here.
+ */
+const describeBlock = (ev, todos, nowMs = Date.now()) => {
+  const linked = getLinkedTasks(ev, todos);
+  const outcome = getBlockOutcome(ev);
+  const status = outcome?.status || 'pending';
+  const slipped = status === 'skipped' || (status === 'pending' && ev._instanceDate >= PLAN_KEPT_START && blockEndMs(ev) <= nowMs);
+  return {
+    eventId: String(ev.id),
+    date: ev._instanceDate || ev.date,
+    time: `${fmtTime(ev.startHour, ev.startMin)}-${fmtTime(ev.endHour, ev.endMin)}`,
+    title: ev.title,
+    recurrence: ev.recurrence || 'none',
+    ...(ev._instanceDate ? {
+      status,
+      ...(outcome?.reason ? { skipReason: outcome.reason } : {}),
+      ...(slipped ? { slipped: true } : {}),
+    } : {}),
+    ...(linked.length ? { linkedTasks: linked.map((t) => ({ taskId: String(t.id), text: t.title, completed: t.completed })) } : {}),
+    ...(ev.notes ? { notes: ev.notes } : {}),
+    ...(isHexColor(ev.color) ? { color: ev.color } : {}),
+  };
+};
+
+/** A day's time blocks in order, past ones included (get_calendar and the connector's get_today). */
+export const describeBlocksOn = (state, dateKeys) => expandEventsForDates(state.calendarEvents || [], dateKeys)
+  .sort(byStart)
+  .map((ev) => describeBlock(ev, state.todos));
 
 export const TASK_TIMEFRAME_XP = {
   today: 20,
@@ -58,6 +94,7 @@ const toNumber = (value, fallback) => {
 };
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const fmtTime = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+const byStart = (a, b) => (a._instanceDate.localeCompare(b._instanceDate)) || ((a.startHour * 60 + a.startMin) - (b.startHour * 60 + b.startMin));
 const has = (args, key) => args != null && args[key] !== undefined && args[key] !== null;
 
 const parseTimeLike = (timeString) => {
@@ -114,13 +151,40 @@ const findEvent = (state, eventId) => {
   if (!event) throw new Error(`No calendar block with id ${eventId}. Call get_calendar for current ids.`);
   return event;
 };
+// `task_ids` → the tasks themselves, without repeats.
+const findTasks = (state, ids) => [...new Set(ids.map(String))].map((id) => findTask(state, id));
 const findGoal = (state, goalId) => {
   const goal = (state.goals || []).find((g) => sameId(g.id, goalId));
   if (!goal) throw new Error(`No goal with id ${goalId}. Call get_goals for current ids.`);
   return goal;
 };
 
+/**
+ * What a patch needs to put an item back: its old values, plus the fields it didn't have.
+ * Those go in `unset` because Firestore refuses to store `undefined`.
+ */
+const patchBack = (item, fields) => {
+  const keys = Object.keys(fields);
+  const unset = keys.filter((key) => item[key] === undefined);
+  return {
+    fields: Object.fromEntries(keys.filter((key) => item[key] !== undefined).map((key) => [key, item[key]])),
+    ...(unset.length ? { unset } : {}),
+  };
+};
+const omit = (item, keys = []) => Object.fromEntries(Object.entries(item).filter(([key]) => !keys.includes(key)));
+
+const noteLines = (notes) => (notes?.trim() ? notes.trimEnd() : '');
+/** `notes` without the last place `text` sits on its own line(s), or null when it isn't there. */
+const withoutNote = (notes, text) => {
+  const padded = `\n${notes || ''}\n`;
+  const at = padded.lastIndexOf(`\n${text}\n`);
+  return at === -1 ? null : (padded.slice(0, at) + padded.slice(at + text.length + 1)).slice(1, -1);
+};
+
 // ─── Pure state ops (shared by the agent loop, the React setters, and undo) ──
+/** An action that touches several slices is one `batch` op; this lists its single-slice ops. */
+export const flattenOp = (op) => (op.kind === 'batch' ? op.ops.flatMap(flattenOp) : [op]);
+
 export const applySliceOp = (slice, op) => {
   const list = Array.isArray(slice) ? slice : [];
   switch (op.kind) {
@@ -143,7 +207,28 @@ export const applySliceOp = (slice, op) => {
       return next;
     }
     case 'patch':
-      return list.map((item) => (sameId(item.id, op.id) ? { ...item, ...op.fields } : item));
+      return list.map((item) => (sameId(item.id, op.id) ? { ...omit(item, op.unset), ...op.fields } : item));
+    // Which tasks a block is linked to. `plan` (undo only) restores the link to the task it was made from.
+    case 'setLinkedTasks':
+      return list.map((ev) => (sameId(ev.id, op.id) ? withLinkedTasks(op.plan ? { ...ev, plan: op.plan } : ev, op.tasks) : ev));
+    case 'setHabitDay':
+      return list.map((habit) => {
+        const change = sameId(habit.id, op.id) ? setHabitDay(habit, op.date, op.done) : null;
+        return change ? { ...habit, history: change.history } : habit;
+      });
+    case 'logActivity':
+      return addActivityEvent(list, op.event);
+    case 'appendNote': {
+      const entry = slice?.[op.date] || {};
+      return { ...slice, [op.date]: { ...entry, notes: [noteLines(entry.notes), op.text].filter(Boolean).join('\n') } };
+    }
+    case 'removeNote': {
+      const entry = slice?.[op.date];
+      const notes = entry ? withoutNote(entry.notes, op.text) : null;
+      if (notes == null) return slice;
+      // An entry that only ever held this note goes away with it.
+      return !notes.trim() && Object.keys(entry).length === 1 ? omit(slice, [op.date]) : { ...slice, [op.date]: { ...entry, notes } };
+    }
     case 'addMilestone':
       return list.map((goal) => (sameId(goal.id, op.goalId)
         ? { ...goal, milestones: [...(goal.milestones || []), op.milestone], updatedAt: Date.now() }
@@ -159,13 +244,19 @@ export const applySliceOp = (slice, op) => {
   }
 };
 
-export const applyOpToState = (state, op) => ({
-  ...state,
-  [op.collection]: applySliceOp(state[op.collection], op),
-});
+export const applyOpToState = (state, op) => flattenOp(op).reduce((next, one) => ({
+  ...next,
+  [one.collection]: applySliceOp(next[one.collection], one),
+}), state);
 
 // Undo must never claw back XP that was genuinely earned after the agent acted.
 export const undoBlocker = (inverse, state) => {
+  if (inverse.kind === 'batch') {
+    return inverse.ops.map((one) => undoBlocker(one, state)).find(Boolean) || null;
+  }
+  if (inverse.kind === 'removeNote' && withoutNote(state.logs?.[inverse.date]?.notes, inverse.text) == null) {
+    return 'That note has been edited or removed since, so there is nothing to take back. Change it in the Daily Log.';
+  }
   if (inverse.kind === 'remove' && inverse.collection === 'todos') {
     const task = (state.todos || []).find((t) => sameId(t.id, inverse.id));
     if (task?.completed) return 'That task is already completed — the XP was earned, so it stays.';
@@ -209,6 +300,7 @@ const DATE_RANGE = {
   from: S('Start date YYYY-MM-DD (inclusive).'),
   to: S('End date YYYY-MM-DD (inclusive). Max 31 days per call.'),
 };
+const TASK_IDS_HINT = 'A repeating block shows them on every occurrence.';
 const WEEKDAYS = ARR({ type: 'INTEGER' }, "For weekly recurrence: weekdays 0-6 (Sun=0…Sat=6), e.g. every Mon = [1], every Sat & Sun = [0,6]. Omit to repeat on the start date's own weekday.");
 
 // ─── Read tools ───────────────────────────────────────────────────────────────
@@ -239,22 +331,12 @@ const READ_TOOLS = [
   },
   {
     name: 'get_calendar',
-    description: "Time blocks, No Phone blocks and reminders for a date range (default: today + next 6 days). Each block's eventId is what move/delete take; recurring blocks appear once per occurrence with the same eventId.",
+    description: "Time blocks, No Phone blocks and reminders for a date range (default: today + next 6 days). Each block's eventId is what update/move/delete take; recurring blocks appear once per occurrence with the same eventId. status is pending (not answered yet), done, partly or skipped; slipped: true marks blocks that did not happen (skipped, or ended while still pending). linkedTasks are the tasks tied to the block.",
     parameters: OBJ(DATE_RANGE),
     run: (args, { state }) => {
       const today = getLocalDateKey(0);
       const keys = resolveRange(args, today, shiftDateKey(today, 6));
-      const byStart = (a, b) => (a._instanceDate.localeCompare(b._instanceDate)) || ((a.startHour * 60 + a.startMin) - (b.startHour * 60 + b.startMin));
-      const blocks = expandEventsForDates(state.calendarEvents || [], keys).sort(byStart).map((ev) => ({
-        eventId: String(ev.id),
-        date: ev._instanceDate,
-        time: `${fmtTime(ev.startHour, ev.startMin)}-${fmtTime(ev.endHour, ev.endMin)}`,
-        title: ev.title,
-        recurrence: ev.recurrence || 'none',
-        done: !!isInstanceCompleted(ev),
-        ...(checkInOf(ev) ? { checkIn: checkInOf(ev) } : {}),
-        ...(ev.notes ? { notes: ev.notes } : {}),
-      }));
+      const blocks = describeBlocksOn(state, keys);
       const noPhone = expandEventsForDates(state.noPhoneBlocks || [], keys).sort(byStart).map((b) => ({
         date: b._instanceDate,
         time: `${fmtTime(b.startHour, b.startMin)}-${fmtTime(b.endHour, b.endMin)}`,
@@ -323,7 +405,7 @@ const READ_TOOLS = [
   },
   {
     name: 'get_journal',
-    description: 'Daily Log journal entries (morning journal: what makes the day a win, if-then plan, who they want to be that day, and whether they did the win; then the night: emotions, proud of, wants to improve, learned, commitment for tomorrow, 1-10 day rating, nightly question answer, whether they worked on the last improve item) for a date range (default last 7 days).',
+    description: 'Daily Log journal entries (morning journal: what makes the day a win, if-then plan, who they want to be that day, and whether they did the win; then the night: emotions, proud of, wants to improve, learned, free notes, commitment for tomorrow, 1-10 day rating, nightly question answer, whether they worked on the last improve item) for a date range (default last 7 days).',
     parameters: OBJ(DATE_RANGE),
     run: (args, { state }) => {
       const today = getLocalDateKey(0);
@@ -338,6 +420,7 @@ const READ_TOOLS = [
           ...(clean(e.proud).length ? { proud: clean(e.proud) } : {}),
           ...(clean(e.improve).length ? { improve: clean(e.improve) } : {}),
           ...(e.learned?.trim() ? { learned: e.learned } : {}),
+          ...(e.notes?.trim() ? { notes: e.notes } : {}),
           ...(e.commitment?.trim() ? { commitmentForNextDay: e.commitment } : {}),
           ...(e.dayRating ? { dayRating: e.dayRating } : {}),
           ...(e.prompt?.answer?.trim() ? { nightlyQuestion: { question: e.prompt.text, answer: e.prompt.answer } } : {}),
@@ -541,15 +624,17 @@ const AUTO_TOOLS = [
       recurrenceDays: WEEKDAYS,
       notes: S('Optional notes shown on hover.'),
       category: E(CATEGORY_IDS, `What area of life the block is; it sets the block's color. ${CATEGORY_GUIDE}.`),
+      task_ids: ARR(S('Task id from get_tasks.'), `Optional existing tasks to link: they show as a checklist inside the block. ${TASK_IDS_HINT}`),
     }, ['title', 'date', 'startTime', 'endTime']),
-    prepare: (args) => {
+    prepare: (args, { state }) => {
       const title = toTrimmedString(args?.title);
       if (!title) throw new Error('Block title is required.');
       const date = normalizeDateKey(args?.date);
       if (!date) throw new Error('date must be YYYY-MM-DD.');
       const times = normalizeTimeRange(args?.startTime, args?.endTime);
       const recurrence = VALID_RECURRENCE.includes(args?.recurrence) ? args.recurrence : 'none';
-      const item = {
+      const linked = findTasks(state, Array.isArray(args?.task_ids) ? args.task_ids : []);
+      const item = withLinkedTasks({
         id: makeNumericId(),
         title,
         date,
@@ -564,13 +649,13 @@ const AUTO_TOOLS = [
         completed: false,
         completedDates: [],
         ...aiCategoryFields(args?.category),
-      };
+      }, linked);
       const repeat = recurrence === 'none' ? '' : `, repeats ${recurrence}`;
       return {
         op: { collection: 'calendarEvents', kind: 'insert', item },
         inverse: { collection: 'calendarEvents', kind: 'remove', id: item.id },
-        label: `Scheduled "${title}" ${date} ${fmtTime(times.startHour, times.startMin)}-${fmtTime(times.endHour, times.endMin)}${repeat}`,
-        result: { eventId: String(item.id) },
+        label: `Scheduled "${title}" ${date} ${fmtTime(times.startHour, times.startMin)}-${fmtTime(times.endHour, times.endMin)}${repeat}${linked.length ? `, linked to ${linked.length} task${linked.length === 1 ? '' : 's'}` : ''}`,
+        result: { eventId: String(item.id), ...(linked.length ? { linkedTasks: linked.map((t) => ({ taskId: String(t.id), text: t.text })) } : {}) },
       };
     },
   },
@@ -753,10 +838,9 @@ const CONFIRM_TOOLS = [
         }
       }
       if (!changes.length) throw new Error('Nothing to change.');
-      const previous = Object.fromEntries(Object.keys(fields).map((key) => [key, task[key]]));
       return {
         op: { collection: 'todos', kind: 'patch', id: task.id, fields },
-        inverse: { collection: 'todos', kind: 'patch', id: task.id, fields: previous },
+        inverse: { collection: 'todos', kind: 'patch', id: task.id, ...patchBack(task, fields) },
         label: `Edit task "${task.text}": ${changes.join(', ')}`,
       };
     },
@@ -772,6 +856,95 @@ const CONFIRM_TOOLS = [
         op: { collection: 'todos', kind: 'remove', id: task.id },
         inverse: { collection: 'todos', kind: 'restore', item: task, index },
         label: `Delete task "${task.text}"`,
+      };
+    },
+  },
+  {
+    name: 'update_calendar_event',
+    description: "Edit a time block's title, notes, times, color or linked tasks. Only the fields you pass change; to change its day use move_calendar_event. On a recurring block the change applies to the whole series. Needs the user's approval. Returns the updated block.",
+    parameters: OBJ({
+      eventId: S('eventId from get_calendar.'),
+      title: S('New title.'),
+      notes: S('New notes (replaces the old ones; an empty string clears them).'),
+      startTime: S('New start HH:MM 24h. The end stays where it is unless endTime is passed too.'),
+      endTime: S('New end HH:MM 24h. The start stays where it is unless startTime is passed too.'),
+      color: S('New color as hex like #38bdf8, or "none" to go back to its category color.'),
+      task_ids: ARR(S('Task id from get_tasks.'), `The full list of tasks linked to the block (replaces the old one; [] unlinks them all). ${TASK_IDS_HINT}`),
+    }, ['eventId']),
+    prepare: (args, { state }) => {
+      const event = findEvent(state, args?.eventId);
+      const recurring = event.recurrence && event.recurrence !== 'none';
+      const fields = {};
+      const unset = [];
+      const changes = [];
+      if (has(args, 'title')) {
+        const title = toTrimmedString(args.title);
+        if (!title) throw new Error('title cannot be empty.');
+        if (title !== event.title) { fields.title = title; changes.push(`rename to "${title}"`); }
+      }
+      if (has(args, 'notes')) {
+        const notes = toTrimmedString(args.notes);
+        if (notes !== (event.notes || '')) { fields.notes = notes; changes.push(notes ? 'update notes' : 'clear notes'); }
+      }
+      if (has(args, 'startTime') || has(args, 'endTime')) {
+        // Only a time that was passed snaps to the 15-minute grid; the other one is left exactly as it is.
+        const timeOf = (key, side) => {
+          if (!has(args, key)) return { hour: event[`${side}Hour`], minute: event[`${side}Min`] };
+          const parsed = parseTimeLike(args[key]);
+          if (!parsed) throw new Error(`${key} must be HH:MM (24h).`);
+          return { hour: parsed.hour, minute: Math.floor(parsed.minute / 15) * 15 };
+        };
+        const start = timeOf('startTime', 'start');
+        const end = timeOf('endTime', 'end');
+        if (end.hour * 60 + end.minute <= start.hour * 60 + start.minute) {
+          throw new Error(`The block would end (${fmtTime(end.hour, end.minute)}) before it starts (${fmtTime(start.hour, start.minute)}). Pass both startTime and endTime.`);
+        }
+        const times = { startHour: start.hour, startMin: start.minute, endHour: end.hour, endMin: end.minute };
+        const moved = Object.keys(times).filter((key) => event[key] !== times[key]);
+        moved.forEach((key) => { fields[key] = times[key]; });
+        if (moved.length) changes.push(`${fmtTime(start.hour, start.minute)}-${fmtTime(end.hour, end.minute)}`);
+      }
+      if (has(args, 'color')) {
+        const color = toTrimmedString(args.color).toLowerCase();
+        if (color === 'none') {
+          if (isHexColor(event.color)) { unset.push('color'); changes.push('category color'); }
+        } else if (!isHexColor(color)) {
+          throw new Error('color must be a hex color like #38bdf8, or "none".');
+        } else if (color !== event.color?.toLowerCase()) {
+          fields.color = color;
+          changes.push(`color ${color}`);
+        }
+      }
+      const ops = [];
+      const inverses = [];
+      if (changes.length) {
+        ops.push({ collection: 'calendarEvents', kind: 'patch', id: event.id, fields, ...(unset.length ? { unset } : {}) });
+        inverses.push({ collection: 'calendarEvents', kind: 'patch', id: event.id, ...patchBack(event, { ...fields, ...Object.fromEntries(unset.map((key) => [key, null])) }) });
+      }
+      if (Array.isArray(args?.task_ids)) {
+        const before = linkedTaskIds(event);
+        const wanted = [...new Set(args.task_ids.map(String))];
+        if (wanted.length !== before.length || before.some((id) => !wanted.includes(String(id)))) {
+          // A task already linked may have been done and cleared out of the list since; it can stay.
+          const current = getLinkedTasks(event, state.todos).map((t) => ({ id: t.id, text: t.title }));
+          const tasks = wanted.map((id) => current.find((t) => sameId(t.id, id)) || (({ id: taskId, text }) => ({ id: taskId, text }))(findTask(state, id)));
+          ops.push({ collection: 'calendarEvents', kind: 'setLinkedTasks', id: event.id, tasks });
+          inverses.push({
+            collection: 'calendarEvents', kind: 'setLinkedTasks', id: event.id, tasks: current,
+            ...(event.plan?.taskId != null && !wanted.includes(String(event.plan.taskId)) ? { plan: event.plan } : {}),
+          });
+          changes.push(tasks.length ? `link ${tasks.length} task${tasks.length === 1 ? '' : 's'} (${tasks.map((t) => t.text).join(', ')})` : 'unlink its tasks');
+        }
+      }
+      if (!ops.length) throw new Error('Nothing to change.');
+      const op = ops.length === 1 ? ops[0] : { kind: 'batch', ops };
+      const inverse = inverses.length === 1 ? inverses[0] : { kind: 'batch', ops: inverses.reverse() };
+      const next = normalizeEvent(applyOpToState(state, op).calendarEvents.find((e) => sameId(e.id, event.id)));
+      return {
+        op,
+        inverse,
+        label: `Update "${event.title}"${recurring ? ' (whole series)' : ` on ${event.date}`}: ${changes.join(', ')}`,
+        result: { event: describeBlock(recurring ? next : { ...next, _instanceDate: next.date }, state.todos) },
       };
     },
   },
@@ -809,11 +982,10 @@ const CONFIRM_TOOLS = [
         Object.entries(times).forEach(([key, value]) => { if (event[key] !== value) fields[key] = value; });
       }
       if (!Object.keys(fields).length) throw new Error('Nothing to change.');
-      const previous = Object.fromEntries(Object.keys(fields).map((key) => [key, event[key]]));
       const next = { ...event, ...fields };
       return {
         op: { collection: 'calendarEvents', kind: 'patch', id: event.id, fields },
-        inverse: { collection: 'calendarEvents', kind: 'patch', id: event.id, fields: previous },
+        inverse: { collection: 'calendarEvents', kind: 'patch', id: event.id, ...patchBack(event, fields) },
         label: `Move "${event.title}" to ${next.date} ${fmtTime(next.startHour, next.startMin)}-${fmtTime(next.endHour, next.endMin)}${recurring ? ' (whole series)' : ''}`,
       };
     },
@@ -859,12 +1031,11 @@ const CONFIRM_TOOLS = [
       }
       if (typeof args?.pinned === 'boolean' && args.pinned !== !!goal.pinned) fields.pinned = args.pinned;
       if (!Object.keys(fields).length) throw new Error('Nothing to change.');
-      const previous = Object.fromEntries(Object.keys(fields).map((key) => [key, goal[key]]));
-      const now = Date.now();
+      fields.updatedAt = Date.now();
       return {
-        op: { collection: 'goals', kind: 'patch', id: goal.id, fields: { ...fields, updatedAt: now } },
-        inverse: { collection: 'goals', kind: 'patch', id: goal.id, fields: { ...previous, updatedAt: goal.updatedAt } },
-        label: `Update goal "${goal.title}": ${Object.keys(fields).join(', ')}`,
+        op: { collection: 'goals', kind: 'patch', id: goal.id, fields },
+        inverse: { collection: 'goals', kind: 'patch', id: goal.id, ...patchBack(goal, fields) },
+        label: `Update goal "${goal.title}": ${Object.keys(fields).filter((key) => key !== 'updatedAt').join(', ')}`,
       };
     },
   },
@@ -889,6 +1060,83 @@ const CONFIRM_TOOLS = [
   },
 ];
 
+// Claude connector only: in the app you tick habits and write in the Daily Log yourself,
+// so My Assistant is never offered these.
+const JOURNAL_ENTRY_MAX = 4000;
+const LOG_MAX_DAYS_BACK = 365;
+const pastOrToday = (value) => {
+  const date = normalizeDateKey(value);
+  if (!date || shiftDateKey(date, 0) !== date) throw new Error('date must be a real date as YYYY-MM-DD.');
+  if (date > getLocalDateKey(0)) throw new Error(`${date} hasn't happened yet (today is ${getLocalDateKey(0)}).`);
+  // History is scored from the first day with data, so a typo like 2006 must not become that day.
+  if (date < getLocalDateKey(-LOG_MAX_DAYS_BACK)) throw new Error(`${date} is more than a year ago.`);
+  return date;
+};
+
+const CONNECTOR_ONLY_TOOLS = [
+  {
+    name: 'log_habit',
+    description: "Check off a habit for a day, or uncheck it. Counts toward that day's Daily Score exactly like ticking it in the app. Applied immediately (user can undo). Only log what the user says they did; never assume.",
+    parameters: OBJ({
+      habitId: S('Habit id from get_habits.'),
+      date: S('YYYY-MM-DD, today or earlier.'),
+      done: B('true to check it off, false to uncheck it.'),
+    }, ['habitId', 'date', 'done']),
+    prepare: (args, { state }) => {
+      const habit = (state.habits || []).find((h) => sameId(h.id, args?.habitId));
+      if (!habit) throw new Error(`No habit with id ${args?.habitId}. Call get_habits for current ids.`);
+      const date = pastOrToday(args?.date);
+      if (typeof args?.done !== 'boolean') throw new Error('done must be true or false.');
+      const name = habit.name || habit.text;
+      const change = setHabitDay(habit, date, args.done);
+      if (!change) throw new Error(`"${name}" is already ${args.done ? 'checked off' : 'unchecked'} for ${date}.`);
+      const event = makeActivityEvent(change.amount, 'habit', name);
+      const op = {
+        kind: 'batch',
+        ops: [
+          { collection: 'habits', kind: 'setHabitDay', id: habit.id, date, done: args.done },
+          { collection: 'xpLog', kind: 'logActivity', event },
+        ],
+      };
+      return {
+        op,
+        inverse: {
+          kind: 'batch',
+          ops: [
+            { collection: 'habits', kind: 'setHabitDay', id: habit.id, date, done: !args.done },
+            { collection: 'xpLog', kind: 'remove', id: event.id },
+          ],
+        },
+        label: `${args.done ? 'Checked off' : 'Unchecked'} habit "${name}" for ${date}`,
+        result: { habitId: String(habit.id), date, doneThatDay: args.done, dailyScore: computeDailyScore(applyOpToState(state, op), date).score },
+      };
+    },
+  },
+  {
+    name: 'add_journal_entry',
+    description: "Add text to a day's Daily Log, at the end of its Notes (nothing already there is changed). A note fills the log, so it counts toward that day's Daily Score like writing it in the app. Applied immediately (user can undo). Use the user's own words.",
+    parameters: OBJ({
+      date: S('YYYY-MM-DD, today or earlier.'),
+      text: S('What to add.'),
+    }, ['date', 'text']),
+    prepare: (args, { state }) => {
+      const date = pastOrToday(args?.date);
+      const text = toTrimmedString(args?.text).replace(/\r\n?/g, '\n');
+      if (!text) throw new Error('text is required.');
+      if (text.length > JOURNAL_ENTRY_MAX) throw new Error(`text is too long (max ${JOURNAL_ENTRY_MAX} characters).`);
+      const op = { collection: 'logs', kind: 'appendNote', date, text };
+      const next = applyOpToState(state, op);
+      const preview = text.replace(/\s+/g, ' ');
+      return {
+        op,
+        inverse: { collection: 'logs', kind: 'removeNote', date, text },
+        label: `Added to the Daily Log for ${date}: "${preview.length > 60 ? `${preview.slice(0, 57)}…` : preview}"`,
+        result: { date, notes: next.logs[date].notes, dailyScore: computeDailyScore(next, date).score },
+      };
+    },
+  },
+];
+
 // ─── Registry ─────────────────────────────────────────────────────────────────
 const tiered = (tools, tier) => tools.map((tool) => ({ ...tool, tier }));
 export const TOOLS = [
@@ -896,6 +1144,7 @@ export const TOOLS = [
   ...tiered(AUTO_TOOLS, 'auto'),
   ...tiered(CONFIRM_TOOLS, 'confirm'),
 ];
+export const CONNECTOR_TOOLS = [...TOOLS, ...tiered(CONNECTOR_ONLY_TOOLS, 'auto')];
 const TOOL_MAP = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
 export const getTool = (name) => TOOL_MAP[name] || null;
 

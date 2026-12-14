@@ -4,7 +4,7 @@
 // Plan my day uses, so "free" means the same thing in both places.
 
 import {
-  buildDayEventTargetMs, toDateKey, expandEventsForDates, getBlockOutcome, getBlockStatus,
+  buildDayEventTargetMs, toDateKey, expandEventsForDates, getBlockOutcome, getBlockStatus, linkedBlockTask,
   blockEndMs, PLAN_KEPT_START,
 } from './calendarUtils';
 import { guessCategory, isCategoryId, storedCategoryFields } from './blockCategories';
@@ -134,7 +134,7 @@ export const handleSlippedBlock = (ev, how, now = Date.now()) => (events) => {
   });
 };
 
-/** A fresh one-off copy of a slipped block on `dateKey` at `startMins`, same length, category and link. */
+/** A fresh one-off copy of a slipped block on `dateKey` at `startMins`, same length, category and linked tasks. */
 export const rescheduledCopy = (ev, dateKey, startMins, id = Date.now()) => {
   const start = Math.max(0, Math.min(startMins, 24 * 60 - 15));
   const end = Math.min(start + Math.max(15, blockMinutes(ev)), 24 * 60 - 1);
@@ -146,7 +146,8 @@ export const rescheduledCopy = (ev, dateKey, startMins, id = Date.now()) => {
     startHour: Math.floor(start / 60), startMin: start % 60,
     endHour: Math.floor(end / 60), endMin: end % 60,
     xpAmount: ev.xpAmount ?? 20,
-    recurrence: 'none', recurrenceDays: [], notes: ev.notes || '', subEvents: [], bonusTasks: [],
+    recurrence: 'none', recurrenceDays: [], notes: ev.notes || '', subEvents: [],
+    bonusTasks: (ev.bonusTasks || []).filter((t) => t.taskId != null).map((t) => linkedBlockTask({ id: t.taskId, text: t.title })),
     completed: false, completedDates: [],
     ...storedCategoryFields(ev),
     ...(ev.plan?.kind ? { plan } : {}),

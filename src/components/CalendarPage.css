@@ -462,12 +462,18 @@
 .cal-event:active { cursor: grabbing; }
 .cal-event:hover { filter: brightness(1.2); z-index: 3; }
 .cal-event:hover .cal-event-actions { opacity: 1; }
-.cal-event--done { opacity: 0.4; }
-.cal-event--done .cal-event-title-text { text-decoration: line-through; color: var(--text-tertiary); }
+/* Done = check + faded; skipped = strikethrough. Only one of them crosses the title out. */
+.cal-event--done {
+  border-left-color: color-mix(in srgb, var(--ev-color, #38bdf8) 45%, transparent);
+  background: color-mix(in srgb, var(--ev-color, #38bdf8) 5%, var(--bg-elevated-1)); box-shadow: none;
+}
+.cal-event--done .cal-event-time, .cal-event--done .cal-event-note { color: var(--text-tertiary); }
+.cal-event--done .cal-event-title-text { color: var(--text-secondary); }
+.cal-event-donecheck { flex-shrink: 0; margin-right: 3px; color: var(--success); }
 /* Check-in states (see getBlockStatus). Missed = ended with no answer yet. */
 .cal-event--missed { border-left-color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--bg-elevated-2)); }
 .cal-event--partly { opacity: 0.7; border-left-style: dashed; border-left-color: var(--warning); }
-.cal-event--skipped { opacity: 0.38; border-left-style: dashed; border-left-color: var(--text-tertiary); }
+.cal-event--skipped { opacity: 0.6; background: var(--bg-elevated-2); border-left-style: dashed; border-left-color: var(--text-tertiary); }
 .cal-event--skipped .cal-event-title-text { text-decoration: line-through; color: var(--text-tertiary); }
 .cal-event--now { box-shadow: var(--shadow-sm), 0 0 0 1px var(--ev-color, #38bdf8); }
 .cal-event-checkin {
@@ -622,6 +628,7 @@
 .cal-event-btn { width: 18px; height: 18px; border-radius: 3px; border: none; background: transparent; color: var(--text-secondary); font-size: 0.65rem; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; transition: all 0.1s; }
 .cal-event-btn svg { display: block; }
 .cal-event-complete:hover, .cal-event-complete--done { color: var(--success); background: var(--success-wash); }
+.cal-event-skip:hover, .cal-event-skip--on { color: var(--warning); background: var(--warning-wash); }
 .cal-event-focus:hover { color: var(--accent); background: var(--accent-wash); }
 .cal-event-planned { color: var(--accent); margin-right: 3px; vertical-align: -1px; flex-shrink: 0; }
 .cal-event-duplicate:hover { color: var(--accent); background: var(--accent-wash); }
@@ -729,7 +736,9 @@
   transition: filter 0.12s;
 }
 .cal-month-chip:hover { filter: brightness(1.2); }
-.cal-month-chip--done { opacity: 0.4; text-decoration: line-through; }
+.cal-month-chip--done { opacity: 0.5; }
+.cal-month-chip-check { color: var(--success); margin-right: 3px; vertical-align: -1px; }
+.cal-month-chip--skipped { opacity: 0.6; text-decoration: line-through; color: var(--text-tertiary); }
 .cal-month-more { font-size: 0.62rem; font-weight: 500; color: var(--text-tertiary); padding: 1px 4px; letter-spacing: 0; }
 
 /* ─── Modal ──────────────────────────────────────────────────────────────────── */
@@ -865,6 +874,21 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .cal-bonus-row--done .cal-bonus-name { color: var(--success); text-decoration: line-through; }
+.cal-bonus-linked { display: inline-flex; align-items: center; gap: 4px; font-size: 0.66rem; font-weight: 500; color: var(--text-tertiary); }
+.cal-link-select { margin-bottom: 10px; cursor: pointer; color-scheme: dark; }
+.cal-status-row { display: flex; gap: 7px; }
+.cal-status-btn {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; padding: 7px 4px;
+  border-radius: var(--radius-sm); border: 1px solid var(--separator); background: var(--bg-elevated-2); color: var(--text-tertiary);
+  font-family: inherit; font-size: 0.72rem; font-weight: 500; cursor: pointer; transition: all 0.14s;
+}
+.cal-status-btn:hover { border-color: var(--separator-strong); color: var(--text-secondary); }
+.cal-status-btn--pending { border-color: var(--separator-strong); background: var(--bg-elevated-3); color: var(--text-primary); }
+.cal-status-btn--done { border-color: var(--success); background: var(--success-wash); color: var(--success); }
+.cal-status-btn--partly, .cal-status-btn--skipped { border-color: var(--warning); background: var(--warning-wash); color: var(--warning); }
+.cal-status-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 0.72rem; color: var(--text-tertiary); }
+.cal-status-reason { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--separator); background: var(--bg-elevated-2); color: var(--text-secondary); font: inherit; cursor: pointer; }
+.cal-status-reason--on { border-color: var(--warning); color: var(--warning); background: var(--warning-wash); }
 .cal-bonus-builder {
   display: flex; flex-direction: column; gap: 12px;
   padding: 12px; border-radius: var(--radius-md);
@@ -932,6 +956,13 @@
   .cal-event-actions {
     opacity: 1;
   }
+
+  /* Day view has room for thumb-sized buttons. Week columns only fit two, so
+     they keep Done and Skip; the rest is in Day view. */
+  .cal-grid-wrapper--day .cal-event-actions { max-height: 100%; align-items: center; }
+  .cal-grid-wrapper--day .cal-event-btn { width: 32px; height: 26px; max-height: 100%; }
+  .cal-grid-wrapper:not(.cal-grid-wrapper--day) .cal-event-actions { padding: 1px 0; }
+  .cal-grid-wrapper:not(.cal-grid-wrapper--day) :is(.cal-event-focus, .cal-event-duplicate, .cal-event-delete) { display: none; }
 
   .cal-nophone-honor,
   .cal-nophone-delete {

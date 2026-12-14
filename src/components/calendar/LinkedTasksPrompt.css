@@ -1,0 +1,19 @@
+/* "Also complete its tasks?" after a block is marked done. Uses the Calendar's modal
+   shell (.cal-modal*); sits above Focus mode (9500), where a block can be completed too. */
+.clt-overlay { z-index: 9600; }
+.clt-modal { max-width: 400px; }
+.clt-lead { margin: 0; font-size: 0.82rem; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.clt-lead strong { color: var(--text-primary); font-weight: 600; }
+.clt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.clt-item {
+  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; box-sizing: border-box;
+  border: 1px solid var(--separator); border-radius: var(--radius-sm); background: var(--bg-elevated-2);
+  color: var(--text-primary); font: inherit; font-size: 0.85rem; font-weight: 500; text-align: left; cursor: pointer;
+}
+.clt-item:hover { border-color: var(--separator-strong); }
+.clt-box {
+  width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%; box-sizing: border-box;
+  border: 1.5px solid var(--separator-strong); display: flex; align-items: center; justify-content: center; color: transparent;
+}
+.clt-item[aria-checked="true"] .clt-box { background: var(--success); border-color: var(--success); color: #fff; }
+.clt-text { min-width: 0; overflow-wrap: anywhere; }

@@ -41,6 +41,16 @@ export const SCREENTIME_MAX_HOURS = 1;
 // Full sleep credit at or over this many hours.
 export const SLEEP_MIN_HOURS = 9;
 
+// Notes alone fill the Daily Log from this day on; earlier days keep the score they had.
+export const NOTES_FILL_LOG_START = '2026-12-13';
+
+/** Whether a day's Daily Log counts as filled: a mood, a win, or (from NOTES_FILL_LOG_START) a note. */
+export const isLogFilled = (entry, dateKey) => !!entry && (
+  entry.emotions?.length > 0
+  || !!entry.proud?.some((p) => p?.trim())
+  || (dateKey >= NOTES_FILL_LOG_START && !!entry.notes?.trim())
+);
+
 const planLabel = (kept) => {
   if (!kept.total) return 'No blocks planned';
   const topReason = Object.entries(kept.reasons).sort((x, y) => y[1] - x[1])[0]?.[0];
@@ -98,8 +108,7 @@ export const computeDailyScore = (inputs, dateKey = getLocalDateKey(0)) => {
   const screenScore  = screenLogged && screenHours <= SCREENTIME_MAX_HOURS ? 10 : 0;
 
   // Daily log filled?
-  const dayLog      = logs?.[dateKey];
-  const logFilled   = dayLog && ((dayLog.emotions?.length > 0) || dayLog.proud?.some(p => p?.trim()));
+  const logFilled   = isLogFilled(logs[dateKey], dateKey);
   const logScore    = logFilled ? 10 : 0;
 
   // Commitment: was the prior day's commitment kept?

@@ -281,7 +281,7 @@ export const explainScore = ({ breakdown, habitsTotal, sleepLogged, screentimeLo
         if (screentimeLogged) note = 'Only counts at 1 hour or less.';
         else fix = { label: 'Log today’s screen time', step: 'checkIn' };
       } else if (key === 'log') {
-        fix = { label: 'Add a mood or a win (+1)', step: 'checkIn' };
+        fix = { label: 'Add a mood, a win or a note (+1)', step: 'checkIn' };
       } else if (key === 'commitment') {
         if (commitmentStatus === 'pending') fix = { label: 'Mark yesterday’s (+1 if kept)', step: 'lookBack' };
         else {

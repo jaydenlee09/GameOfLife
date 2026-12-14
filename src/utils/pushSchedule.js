@@ -10,7 +10,7 @@
 
 import { computeNudges } from './assistantTriggers';
 import { expandEventsForDates, expandNoPhoneForDates, isInstanceCompleted, getBlockStatus, blockRange, NOPHONE_PLAN_START } from './calendarUtils';
-import { shiftDateKey } from './scoreUtils';
+import { isLogFilled, shiftDateKey } from './scoreUtils';
 import { isTop, todayQueue } from './taskUtils';
 import { getFocusGoals, getGoalEvents, QUIET_GOAL_DAYS } from './goalUtils';
 import { getResetDue } from './weeklyReset';
@@ -65,9 +65,6 @@ export const withPushDefaults = (settings) => ({
   types: { ...DEFAULT_PUSH_SETTINGS.types, ...settings?.types },
   times: { ...DEFAULT_PUSH_SETTINGS.times, ...settings?.times },
 });
-
-// Same "log filled" rule as the Daily Score and the in-app evening check-in.
-const logFilled = (entry) => !!entry && ((entry.emotions?.length > 0) || entry.proud?.some((p) => p?.trim()));
 
 const inWindow = (type, settings, nowMin) => {
   const at = toMinutes(settings.times[type]);
@@ -155,7 +152,7 @@ export const decidePushes = (now, rawSettings, state, pushState = {}) => {
 
   if (on('evening') && inWindow('evening', settings, nowMin) && fresh(`evening_${today}`)) {
     const entry = state.logs?.[today];
-    if (!logFilled(entry)) {
+    if (!isLogFilled(entry, today)) {
       pushes.push({ id: `evening_${today}`, type: 'evening', title: 'Daily Log time', body: "Today's log is still empty. Two minutes now keeps your score and your streak honest.", page: 'daily-log' });
     } else if (!state.logReviews?.[today]) {
       pushes.push({ id: `evening_${today}`, type: 'evening', title: 'Submit your Daily Log', body: 'Your log is filled in. Submit it to get your review and set tomorrow up.', page: 'daily-log' });

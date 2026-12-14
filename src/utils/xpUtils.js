@@ -10,7 +10,7 @@
 // block check-ins and past-log edits still count) and older days are frozen once
 // banked. Today is always live and never banked.
 
-import { computeDailyScore, getEarliestActivityKey, shiftDateKey } from './scoreUtils';
+import { computeDailyScore, getEarliestActivityKey, getLocalDateKey, shiftDateKey } from './scoreUtils';
 
 export const XP_PER_POINT = 10;
 export const XP_PER_LEVEL = 500;
@@ -98,6 +98,23 @@ export const daysThatBuiltLevel = (series, level) => {
 
 // The amounts below are what an activity event records in the xpLog (the activity
 // log Daily Score counts tasks from). They no longer move XP or level.
+
+const ACTIVITY_LOG_LIMIT = 500;
+
+/** One activity-log event, dated today. `ref` ties it to what it's for (a task's id). */
+export const makeActivityEvent = (amount, source = 'manual', label = '', { ref } = {}) => ({
+  id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  ts: Date.now(),
+  date: getLocalDateKey(0),
+  stat: 'xp',
+  amount,
+  source,
+  label,
+  ...(ref != null ? { ref } : {}),
+});
+
+/** The log with `event` added: newest first, capped. */
+export const addActivityEvent = (xpLog, event) => [event, ...(xpLog || [])].slice(0, ACTIVITY_LOG_LIMIT);
 
 /** Activity amount for a focus session: 1 per minute focused. */
 export const xpForFocusMinutes = (mins) => Math.max(1, Math.round(mins));

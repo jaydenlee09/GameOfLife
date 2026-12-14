@@ -6,7 +6,7 @@
 // So the model can't double-book you, schedule outside your hours, or write
 // anything: the plan is a proposal the user reviews, then adds in one step.
 
-import { expandEventsForDates, toDateKey } from './calendarUtils';
+import { expandEventsForDates, linkedTaskIds, toDateKey } from './calendarUtils';
 import { getGoalProgress, getActiveGoals, getGoalActivity, getNextStep, daysLeft, getGoalPace, paceLabel } from './goalUtils';
 import { getHabitStreak } from './habitUtils';
 import { shiftDateKey } from './scoreUtils';
@@ -161,8 +161,8 @@ const planGoals = (state, now) => getActiveGoals(state.goals)
 /** Ids of tasks already sitting in an unfinished planned block that day. */
 const alreadyPlannedTaskIds = (calendarEvents, dateKey) => new Set(
   expandEventsForDates(calendarEvents || [], [dateKey])
-    .filter((ev) => ev.plan?.taskId != null && !ev.completed)
-    .map((ev) => String(ev.plan.taskId)),
+    .filter((ev) => !ev.completed)
+    .flatMap((ev) => linkedTaskIds(ev).map(String)),
 );
 
 export const buildPlanContext = (state, { dateKey, settings, endTime, now = new Date() }) => {

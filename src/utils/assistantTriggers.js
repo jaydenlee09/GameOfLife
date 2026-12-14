@@ -8,7 +8,7 @@
 // bar until acted on or dismissed for the day. Weekly planning is the Weekly
 // Reset page now (weeklyReset.js), so the weekly check-in only nudges you there.
 
-import { computeDailyScore, computeStreak, shiftDateKey, STREAK_THRESHOLD } from './scoreUtils';
+import { computeDailyScore, computeStreak, isLogFilled, shiftDateKey, STREAK_THRESHOLD } from './scoreUtils';
 import { getHabitStreak } from './habitUtils';
 import { getFocusGoals, getGoalActivity, QUIET_GOAL_DAYS } from './goalUtils';
 import { getResetDue } from './weeklyReset';
@@ -21,8 +21,6 @@ const EVENING_FROM = 20;
 const dateKey = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
-const logFilled = (entry) => !!entry && ((entry.emotions?.length > 0) || entry.proud?.some((p) => p?.trim()));
-
 /** The single most important check-in due right now, or null. Morning > evening. */
 export const getDueCheckin = (now, checkins, { logs } = {}) => {
   const c = { ...EMPTY_CHECKINS, ...checkins };
@@ -32,7 +30,7 @@ export const getDueCheckin = (now, checkins, { logs } = {}) => {
   if (hour >= MORNING_WINDOW[0] && hour < MORNING_WINDOW[1] && c.morning !== today) {
     return { type: 'morning', key: today };
   }
-  if (hour >= EVENING_FROM && c.evening !== today && !logFilled(logs?.[today])) {
+  if (hour >= EVENING_FROM && c.evening !== today && !isLogFilled(logs?.[today], today)) {
     return { type: 'evening', key: today };
   }
   return null;

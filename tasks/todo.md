@@ -1,6 +1,34 @@
 # Todo
 
-## Done, uncommitted (2026-12-10): APEX connector for Claude / Claude Duet (remote MCP on Vercel)
+## Done, pushed (2026-12-13): connector event edits, block status, habit/journal tools, linked tasks
+
+Decisions (user, Q&A): journal text goes in the Daily Log's Notes, and Notes fill the log from 2026-12-13 on (app too, past
+days unchanged); block editor gets a "Link a task" picker, dragging stays.
+Reuse, not rebuild: status = the check-in `outcome(s)` (no answer = pending, partly kept); links = `bonusTasks[].taskId` + `plan.taskId`.
+- [x] Shared: `isLogFilled`, `checkInBlock` any-to-any (incl. pending), `linkedTaskIds`, `toggleHabitDay`, batch ops + `unset` in patches.
+- [x] App: Done / Skip quick buttons + status row in the editor, done = check + fade, skipped = strikethrough, linked checklist,
+      "also complete its tasks?" prompt (Calendar, Home, focus debrief), picker.
+- [x] Connector: update_calendar_event (destructive), task_ids on create/update, log_habit, add_journal_entry, status + linked
+      tasks in get_today/get_calendar. Undo from My Assistant -> Activity.
+- [x] Verify: node checks, real MCP client against a fake Firestore, undo through the app's own code, lint = HEAD, builds, UI 1280 + 375.
+- Verified: 11 groups with a real MCP client against a fake Firestore; connector's writes loaded into the app -> same score (2.3),
+  three Undo clicks in Activity restore the data exactly; UI 1280 + 375 (quick buttons, editor status, picker, prompt from
+  Calendar and Home); lint = HEAD; vite, connector and functions builds.
+- Phone: Day view buttons enlarged to 32x26; Week view shows only Done + Skip (the old row was cut off to Duplicate + Delete).
+- Also fixed: Claude's update_task failed when adding tags to an untagged task (undefined sent to Firestore).
+- Not verified: the live Vercel function, real Firestore, Claude.ai calling the new tools, the focus-session prompt in the UI.
+- Noticed, not touched: changing Date in the block editor isn't saved.
+
+## Done, pushed a9f7480 (2026-12-13): Block notes on the Calendar and in the heads-up push
+
+- [x] Day/Week blocks show the note's first non-empty line under the title (`blockNoteLine`, `.cal-event-note`), ellipsis if long.
+      Blocks too short for both drop the time, not the note; 15-min blocks (18px) only fit the title.
+- [x] Block push: title unchanged ("Essay in 15 min"), body = the note (capped at 500 chars); no note = old text.
+- Verified: decidePushes cases, lint = HEAD, vite + functions build, harness UI 1280 + 375 (sizes, missed, done, tasks, tap opens full note).
+- Also fixed 928c2b4: the 5-min push chain had been dead since 2026-12-10 UTC (a run stuck in GitHub's queue); chain now ignores queued runs >30 min old.
+- Not verified: real push delivery on the iPhone.
+
+## Done, pushed 91fb8c5 + fix 9830df1 (2026-12-10): APEX connector for Claude / Claude Duet (remote MCP on Vercel)
 
 Goal (user): connect the app to Claude so Claude Duet can read and act on it. User has a paid Claude plan.
 Decisions (user, Q&A): host on Vercel next to the site; read + write with My Assistant's tiers.
@@ -14,7 +42,9 @@ Decisions (user, Q&A): host on Vercel next to the site; read + write with My Ass
 - Verified: 24-step end-to-end test with fake firebase-admin + official MCP client (discovery, DCR, redirect
   allowlist, PKCE, code reuse, refresh, token-type confusion, 29 tools, get_today in user TZ, writes + activity,
   other user untouched); real bundle imports; lint 0 on connector; vite build ok.
-- Not verified: live Vercel deploy, real Google sign-in popup, Claude.ai connecting, Duet picking it up,
+- Live (game-of-life-navy-tau.vercel.app): metadata, 401 + resource_metadata, register, authorize page, token errors OK.
+  Fix 9830df1: firebase-admin/auth crashed on Vercel (ERR_REQUIRE_ESM) -> ID token verified with jose + Google JWKS.
+- Not verified: real Google sign-in popup, Firestore writes with the real service account, Claude.ai connecting, Duet picking it up,
   sign-in page visuals (browser pane can't screenshot local files).
 - Open: Duet custom-connector support unconfirmed in docs. connectorCodes docs (one per sign-in) never cleaned up.
 

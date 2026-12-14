@@ -2,6 +2,7 @@ import {
   Star, Sparkles, Sparkle, Crown, CheckSquare, ClipboardList, Award, Zap,
   Target, Flame, LoaderPinwheel, Dumbbell, Handshake, PenLine, BookOpen, Crosshair, TrendingUp,
 } from 'lucide-react';
+import { isLogFilled } from './scoreUtils';
 
 export const ACHIEVEMENTS = [
   // Level milestones
@@ -84,7 +85,7 @@ export const computeAchievementData = (user, xpStatus, habits, xpLog, pomodoroSe
   focusMinutes: pomodoroSessions.filter(s => s.completed).reduce((s, p) => s + Math.floor(p.durationSecs / 60), 0),
   bestHabitStreak: getBestHabitStreak(habits),
   commitmentStreak: getCommitmentStreak(commitmentArchive),
-  journalCount: Object.values(logs).filter(e => (e.proud?.some(p => p?.trim())) || (e.emotions?.length > 0)).length,
+  journalCount: Object.entries(logs).filter(([date, e]) => isLogFilled(e, date)).length,
   goalsCompleted: goals.filter(g => g.completed).length,
   milestonesCompleted: goals.reduce((s, g) => s + (g.milestones || []).filter(m => m.completed).length, 0),
 });

@@ -114,13 +114,14 @@ export function FocusDebrief({
   const [note, setNote] = useState('');
   const [comment, setComment] = useState({ status: 'idle' });
   const [blockDone, setBlockDone] = useState(() => !!(block && getBlockOutcome(block)?.status === 'done'));
-  const [taskDone, setTaskDone] = useState(false);
+  const [tickedTask, setTickedTask] = useState(false);
+  // `linkedTask` goes away once the task is done, including when you said yes to
+  // completing it along with the block (App asks after the block is marked done).
+  const taskDone = tickedTask || (!!task && !linkedTask);
 
-  // A task block marked done completes its task too (App's check-in does both).
   const completeLinkedBlock = () => {
     onCompleteBlock();
     setBlockDone(true);
-    if (task && String(block.plan?.taskId) === String(task.id)) setTaskDone(true);
   };
 
   const toggleBlocker = (id) => setBlockers((list) => (list.includes(id) ? list.filter((b) => b !== id) : [...list, id]));
@@ -200,7 +201,7 @@ export function FocusDebrief({
           {task && (
             taskDone
               ? <p className="fc-linked-done"><Check size={14} /> Task done</p>
-              : <button className="fc-btn fc-btn--link" onClick={() => { onCompleteTask(); setTaskDone(true); }}><ListChecks size={14} /> Mark "{task.text}" done</button>
+              : <button className="fc-btn fc-btn--link" onClick={() => { onCompleteTask(); setTickedTask(true); }}><ListChecks size={14} /> Mark "{task.text}" done</button>
           )}
         </div>
       )}

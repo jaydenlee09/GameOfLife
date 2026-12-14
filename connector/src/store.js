@@ -4,7 +4,7 @@
 
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { applySliceOp } from '../../src/utils/assistantTools';
+import { applySliceOp, flattenOp } from '../../src/utils/assistantTools';
 import { normalizeGoal } from '../../src/utils/goalUtils';
 
 // State name the shared utils expect → Firestore key. Mirrors functions/src/push.js
@@ -72,20 +72,22 @@ export const loadState = async (uid) => {
 };
 
 /**
- * Applies one agent op to the freshest copy of its slice and logs it in the app's
- * Activity list (so it can be undone from My Assistant), in one transaction.
+ * Applies one agent op to the freshest copy of every slice it touches and logs it in the
+ * app's Activity list (so it can be undone from My Assistant), in one transaction.
  */
 export const commitOp = async (uid, op, entry) => {
-  const key = STATE_KEYS[op.collection];
-  if (!key) throw new Error(`Unknown collection ${op.collection}`);
+  const ops = flattenOp(op);
+  const names = [...new Set(ops.map((one) => one.collection))];
+  names.forEach((name) => { if (!STATE_KEYS[name]) throw new Error(`Unknown collection ${name}`); });
   const { db } = firebase();
-  const sliceRef = dataDoc(db, uid, key);
+  const refs = names.map((name) => dataDoc(db, uid, STATE_KEYS[name]));
   const activityRef = dataDoc(db, uid, ACTIVITY_KEY);
   await db.runTransaction(async (tx) => {
-    const [sliceSnap, activitySnap] = await tx.getAll(sliceRef, activityRef);
-    const next = applySliceOp(readValue(sliceSnap, undefined), op);
-    const activity = readValue(activitySnap, []);
-    tx.set(sliceRef, { value: next });
+    const snaps = await tx.getAll(...refs, activityRef);
+    const slices = Object.fromEntries(names.map((name, i) => [name, readValue(snaps[i], undefined)]));
+    ops.forEach((one) => { slices[one.collection] = applySliceOp(slices[one.collection], one); });
+    const activity = readValue(snaps[names.length], []);
+    names.forEach((name, i) => tx.set(refs[i], { value: slices[name] }));
     tx.set(activityRef, { value: [entry, ...(Array.isArray(activity) ? activity : [])].slice(0, ACTIVITY_LIMIT) });
   });
 };

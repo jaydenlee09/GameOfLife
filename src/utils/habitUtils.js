@@ -20,6 +20,22 @@ export const calcStreakXp = (history, dateStr) => {
   return Math.max(10, Math.round(10 * (streak / 2)));
 };
 
+/**
+ * A habit checked off (or unchecked) for one day: its new `history`, plus the streak
+ * amount to log (negative when unchecking). Null when that day is already that way.
+ */
+export const setHabitDay = (habit, dateStr, done) => {
+  const history = { ...(habit.history || {}) };
+  if (!!history[dateStr] === done) return null;
+  if (done) {
+    history[dateStr] = true;
+    return { history, amount: calcStreakXp(history, dateStr) };
+  }
+  const amount = -calcStreakXp(history, dateStr); // the streak still includes this day
+  delete history[dateStr];
+  return { history, amount };
+};
+
 // Current consecutive-day streak. Alive if today OR yesterday is checked, so it
 // doesn't drop to zero until a full day has been skipped.
 export const getHabitStreak = (habit) => {

@@ -1,11 +1,12 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import './CalendarPage.css';
-import { ChevronLeft, ChevronRight, Plus, Pencil, Trash2, X, PhoneOff, Copy, Check, Circle, ListChecks, NotebookText, Repeat, Play, Sparkles, Palette, CalendarPlus, Target, ChevronDown } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Pencil, Trash2, X, PhoneOff, Copy, Check, Circle, ListChecks, NotebookText, Repeat, Play, Sparkles, Palette, CalendarPlus, Target, ChevronDown, SkipForward, Link2, Contrast } from 'lucide-react';
 import EMOTIONS from '../utils/logMeta';
 import {
   toDateKey, buildDayEventTargetMs, fmtRemaining,
   normalizeEvent, expandEventsForDates, expandNoPhoneForDates, isInstanceCompleted,
-  cloneSubEvents, cloneBonusTasks, normalizeBonusTask,
+  cloneSubEvents, cloneBonusTasks, normalizeBonusTask, isBonusTaskCompleted,
+  linkedTaskIds, linkedBlockTask, unlinkPlanTask, SKIP_REASONS,
   getBlockStatus, getBlockOutcome, PLAN_KEPT_START, blockRange, blockStartMs, blockNoteLine,
   blockKind, BLOCK_KIND_COLORS, BLOCK_KIND_LABELS,
 } from '../utils/calendarUtils';
@@ -16,7 +17,8 @@ import {
 import {
   findFreeSlot, getComingUp, templateCategoryLookup, getSlippedBlocks, handleSlippedBlock, rescheduledCopy, blockMinutes,
 } from '../utils/calendarSidebar';
-import { dayLabel, getWeekTasks } from '../utils/taskUtils';
+import { dayLabel, getWeekTasks, todayQueue } from '../utils/taskUtils';
+import { findBlockInstance } from '../utils/completionUtils';
 import TodayStrip from './calendar/TodayStrip';
 import TaskTray from './calendar/TaskTray';
 import BlockCheckIn from './calendar/BlockCheckIn';
@@ -134,10 +136,6 @@ const formatLogDate = (dateKey) => {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 };
 
-const isBonusTaskCompleted = (task, ev) => {
-  if (ev.recurrence === 'none' || !ev.recurrence) return Boolean(task.completed);
-  return task.completedDates?.includes(ev._instanceDate);
-};
 // Pixel heights of a block's parts (keep in sync with .cal-event-* in CalendarPage.css).
 const BLOCK_ROWS = {
   head: 17,     // .cal-event-inner padding + title line
@@ -162,14 +160,16 @@ const fitBlockRows = (height, { note, time, checkIn, tasks, steps }) => {
 };
 // The check-in saved for this instance (not one derived from `completed`).
 const storedOutcome = (ev) => ((ev.recurrence === 'none' || !ev.recurrence) ? ev.outcome : ev.outcomes?.[ev._instanceDate]) || null;
-// A task from the tray, as a block. `plan.kind: 'task'` links it, so marking the
-// block done also completes the task (see App's checkInBlockInstance).
+// A task from the tray, as a block. `plan.taskId` links it, so marking the block done
+// asks whether to complete the task too (see App's checkInBlockInstance).
+const TASK_BLOCK_TITLE_MAX = 60;
+const taskBlockTitle = (task) => (task.text || 'Task').trim().slice(0, TASK_BLOCK_TITLE_MAX);
 const taskToBlock = (task, dateKey, startMins) => {
   const start = Math.max(0, Math.min(startMins, 24 * 60 - TASK_BLOCK_MINS));
   const end = Math.min(start + TASK_BLOCK_MINS, 24 * 60 - 1); // the grid ends at 23:59
   return {
     id: Date.now(),
-    title: (task.text || 'Task').trim().slice(0, 60),
+    title: taskBlockTitle(task),
     date: dateKey,
     startHour: Math.floor(start / 60), startMin: start % 60,
     endHour: Math.floor(end / 60), endMin: end % 60,
@@ -225,11 +225,18 @@ const buildDetachedNoPhoneInstance = (block, overrides = {}) => {
   };
 };
 
+const BLOCK_STATUS_OPTIONS = [
+  { id: 'pending', label: 'Pending', Icon: Circle },
+  { id: 'done', label: 'Done', Icon: Check },
+  { id: 'partly', label: 'Partly', Icon: Contrast },
+  { id: 'skipped', label: 'Skipped', Icon: SkipForward },
+];
+
 // ─── Default Forms ────────────────────────────────────────────────────────────
 const defaultForm = (o = {}) => ({
   title: '', date: toDateKey(new Date()),
   startHour: 9, startMin: 0, endHour: 10, endMin: 0,
-  xpAmount: 20, recurrence: 'none', recurrenceDays: [], notes: '', subEvents: [], bonusTasks: [],
+  xpAmount: 20, recurrence: 'none', recurrenceDays: [], notes: '', subEvents: [], bonusTasks: [], planTaskId: null,
   category: null, aiCategory: null, origTitle: '', color: '', ...o,
 });
 const defaultTmplForm = () => ({ title: '', duration: 60, xpAmount: 20, recurrence: 'none', recurrenceDays: [], category: null });
@@ -278,6 +285,7 @@ export default function CalendarPage({
   const [dayEventErr, setDayEventErr] = useState('');
   const [form, setForm] = useState(defaultForm());
   const [editingId, setEditingId] = useState(null);
+  const [editingDate, setEditingDate] = useState(null); // which day's instance of it (a repeating block has one status per day)
   const [editScope, setEditScope] = useState(null);
   const [deleteScope, setDeleteScope] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => readFlag(SIDEBAR_OPEN_KEY, true));
@@ -406,8 +414,9 @@ export default function CalendarPage({
   const openEdit = (ev) => {
     if (ev.recurrence !== 'none' && ev._isVirtual) { setEditScope({ show: true, ev }); return; }
     const normalizedEvent = normalizeEvent(ev);
-    setForm({ title: normalizedEvent.title, date: normalizedEvent.date, startHour: normalizedEvent.startHour, startMin: normalizedEvent.startMin, endHour: normalizedEvent.endHour, endMin: normalizedEvent.endMin, xpAmount: normalizedEvent.xpAmount, recurrence: normalizedEvent.recurrence, recurrenceDays: normalizedEvent.recurrenceDays.length ? normalizedEvent.recurrenceDays : [weekdayOfDateKey(normalizedEvent.date)], notes: normalizedEvent.notes || '', subEvents: cloneSubEvents(normalizedEvent.subEvents), bonusTasks: cloneBonusTasks(normalizedEvent.bonusTasks), ...categoryFormFields(normalizedEvent) });
+    setForm({ title: normalizedEvent.title, date: normalizedEvent.date, startHour: normalizedEvent.startHour, startMin: normalizedEvent.startMin, endHour: normalizedEvent.endHour, endMin: normalizedEvent.endMin, xpAmount: normalizedEvent.xpAmount, recurrence: normalizedEvent.recurrence, recurrenceDays: normalizedEvent.recurrenceDays.length ? normalizedEvent.recurrenceDays : [weekdayOfDateKey(normalizedEvent.date)], notes: normalizedEvent.notes || '', subEvents: cloneSubEvents(normalizedEvent.subEvents), bonusTasks: cloneBonusTasks(normalizedEvent.bonusTasks), planTaskId: ev.plan?.taskId ?? null, ...categoryFormFields(normalizedEvent) });
     setEditingId(ev.id);
+    setEditingDate(ev._instanceDate || ev.date);
     setNewBonusTask(defaultBonusTaskForm());
     setModal('edit');
   };
@@ -438,7 +447,7 @@ export default function CalendarPage({
     setDayEventForm({ title: '', time: '', color: '#38bdf8' });
   };
 
-  const closeModal = () => { setModal(null); setEditingId(null); setEditScope(null); setDeleteScope(null); setNewSubEvent(''); setNewBonusTask(defaultBonusTaskForm()); };
+  const closeModal = () => { setModal(null); setEditingId(null); setEditingDate(null); setEditScope(null); setDeleteScope(null); setNewSubEvent(''); setNewBonusTask(defaultBonusTaskForm()); };
 
   const saveDayEvent = () => {
     const dateKey = dayEventModal?.dateKey;
@@ -493,6 +502,7 @@ export default function CalendarPage({
         ...ev, title:form.title.trim(), startHour:form.startHour, startMin:form.startMin,
         endHour:form.endHour, endMin:form.endMin, xpAmount:Number(form.xpAmount)||20,
         recurrence:form.recurrence, recurrenceDays:form.recurrenceDays||[], notes:form.notes||'', subEvents:cloneSubEvents(form.subEvents||[]), bonusTasks:cloneBonusTasks(form.bonusTasks||[]),
+        ...(ev.plan?.taskId != null && form.planTaskId == null ? { plan: unlinkPlanTask(ev.plan) } : {}),
       }, form)));
     } else {
       setCalendarEvents(prev=>[
@@ -512,8 +522,9 @@ export default function CalendarPage({
         ? { ...normalizedTask, completed: isBonusTaskCompleted(normalizedTask, ev), completedDates: [] }
         : normalizedTask;
     });
-    setForm({ title:normalizedEvent.title, date:ev._instanceDate, startHour:normalizedEvent.startHour, startMin:normalizedEvent.startMin, endHour:normalizedEvent.endHour, endMin:normalizedEvent.endMin, xpAmount:normalizedEvent.xpAmount, recurrence:normalizedEvent.recurrence, recurrenceDays: normalizedEvent.recurrenceDays.length ? normalizedEvent.recurrenceDays : [weekdayOfDateKey(normalizedEvent.date)], notes:normalizedEvent.notes||'', subEvents:cloneSubEvents(normalizedEvent.subEvents), bonusTasks:instanceBonusTasks, ...categoryFormFields(normalizedEvent) });
+    setForm({ title:normalizedEvent.title, date:ev._instanceDate, startHour:normalizedEvent.startHour, startMin:normalizedEvent.startMin, endHour:normalizedEvent.endHour, endMin:normalizedEvent.endMin, xpAmount:normalizedEvent.xpAmount, recurrence:normalizedEvent.recurrence, recurrenceDays: normalizedEvent.recurrenceDays.length ? normalizedEvent.recurrenceDays : [weekdayOfDateKey(normalizedEvent.date)], notes:normalizedEvent.notes||'', subEvents:cloneSubEvents(normalizedEvent.subEvents), bonusTasks:instanceBonusTasks, planTaskId:ev.plan?.taskId ?? null, ...categoryFormFields(normalizedEvent) });
     setEditingId(ev.id);
+    setEditingDate(ev._instanceDate);
     setEditScope(null);
     setNewBonusTask(defaultBonusTaskForm());
     if (scope === 'this') {
@@ -648,11 +659,17 @@ export default function CalendarPage({
   }, [npDragStart]);
 
   // ─── Check in ─────────────────────────────────────────────────────────────────
-  // Done / Partly / Skipped all go through App (same XP rules everywhere; a task
-  // block marked done completes its task too).
+  // Every status change goes through App (same rules everywhere; a block marked done
+  // asks about its linked tasks).
   const checkIn = (ev, status, reason) => {
     onCheckInBlock?.(ev, status, reason);
     setCheckInEv(null);
+  };
+  // The block's quick buttons: one tap sets the status, tapping it again goes back to pending.
+  const quickStatus = (ev, status, e) => {
+    e.stopPropagation();
+    cancelHoverCard();
+    onCheckInBlock?.(ev, getBlockOutcome(ev)?.status === status ? 'pending' : status);
   };
   const openCheckIn = (ev, e) => {
     e?.stopPropagation();
@@ -682,11 +699,11 @@ export default function CalendarPage({
   // the instance is split off as a one-off, the same way editing "this event" does.
   const addTaskToBlock = (ev, task) => {
     const normalizedEvent = normalizeEvent(ev);
-    if (normalizedEvent.bonusTasks.some((t) => String(t.taskId) === String(task.id)) || String(ev.plan?.taskId) === String(task.id)) {
+    if (linkedTaskIds(ev).some((id) => String(id) === String(task.id))) {
       setSideNote({ where: 'task', ok: false, text: `Already in ${ev.title}.` });
       return;
     }
-    const linked = normalizeBonusTask({ id: `task-${task.id}`, title: (task.text || 'Task').trim().slice(0, 80), xpAmount: 0, taskId: task.id });
+    const linked = linkedBlockTask(task);
     const recurring = normalizedEvent.recurrence && normalizedEvent.recurrence !== 'none';
     if (recurring) {
       const detached = buildDetachedInstanceEvent(ev, { id: Date.now() });
@@ -704,6 +721,19 @@ export default function CalendarPage({
   const todoById = new Map(todos.map((t) => [String(t.id), t]));
   const isTaskInBlockDone = (task, ev) =>
     (task.taskId != null && Boolean(todoById.get(String(task.taskId))?.completed)) || isBonusTaskCompleted(task, ev);
+
+  // A block's checklist: its own tasks plus the linked ones under their current names. The
+  // task a block was made from only gets a row when the block's title doesn't already say it.
+  const tasksInBlock = (ev) => {
+    const rows = (ev.bonusTasks || []).map((task, index) => {
+      const row = normalizeBonusTask(task, index);
+      const text = row.taskId != null ? todoById.get(String(row.taskId))?.text : null;
+      return text ? { ...row, title: text } : row;
+    });
+    const own = ev.plan?.taskId != null ? todoById.get(String(ev.plan.taskId)) : null;
+    const showOwn = own && ev.title !== taskBlockTitle(own) && !rows.some((t) => String(t.taskId) === String(own.id));
+    return showOwn ? [linkedBlockTask(own), ...rows] : rows;
+  };
 
   useEffect(() => {
     if (!sideNote) return undefined;
@@ -1074,6 +1104,19 @@ export default function CalendarPage({
     }));
     setNewBonusTask(defaultBonusTaskForm());
   };
+  // Link a task from the Tasks page; saved with the rest of the form.
+  const linkedInForm = new Set([form.planTaskId, ...(form.bonusTasks || []).map((t) => t.taskId)].filter((id) => id != null).map(String));
+  const linkTaskToForm = (id) => {
+    const task = todoById.get(String(id));
+    if (!task || linkedInForm.has(String(id))) return;
+    setForm((currentForm) => ({ ...currentForm, bonusTasks: [...(currentForm.bonusTasks || []), linkedBlockTask(task)] }));
+  };
+  const linkableTasks = (() => {
+    if (modal !== 'create' && modal !== 'edit') return { today: [], later: [] };
+    const open = todos.filter((t) => !t.completed && !linkedInForm.has(String(t.id)));
+    const today = todayQueue(open, todayKey);
+    return { today, later: open.filter((t) => !today.includes(t)) };
+  })();
   const removeBonusTask = (id) => setForm((currentForm) => ({
     ...currentForm,
     bonusTasks: (currentForm.bonusTasks || []).filter((task) => task.id !== id),
@@ -1097,6 +1140,7 @@ export default function CalendarPage({
   const columnedByDate = {};
   for (const dk of activeDateKeys) columnedByDate[dk] = buildColumns(byDate[dk]);
   const editingEvent = modal === 'edit' ? calendarEvents.find((ev) => ev.id === editingId) : null;
+  const editingInstance = editingEvent ? findBlockInstance([editingEvent], editingId, editingDate) : null;
 
   // ─── Expand no-phone blocks (full-width bands, never column-packed) ───────────
   const expandedNoPhone = expandNoPhoneForDates(noPhoneBlocks, activeDateKeys);
@@ -1126,7 +1170,7 @@ export default function CalendarPage({
 
   // ─── Time Grid (Day / Week) ──────────────────────────────────────────────────
   const renderTimeGrid = (dates) => (
-    <div className="cal-grid-wrapper">
+    <div className={`cal-grid-wrapper ${dates.length===1?'cal-grid-wrapper--day':''}`}>
       <div className="cal-day-header-row" style={{ gridTemplateColumns: `64px repeat(${dates.length}, minmax(0, 1fr))` }}>
         <div className="cal-time-gutter-header">
           <button
@@ -1299,7 +1343,7 @@ export default function CalendarPage({
                   const showTime=showNote
                     ? height>=BLOCK_ROWS.head+BLOCK_ROWS.note+BLOCK_ROWS.time+(showCheckIn?BLOCK_ROWS.checkIn:0)
                     : height>30;
-                  const blockTasks=(ev.bonusTasks||[]).map((task,taskIndex)=>normalizeBonusTask(task,taskIndex));
+                  const blockTasks=tasksInBlock(ev);
                   const tasksDone=blockTasks.filter(task=>isTaskInBlockDone(task,ev)).length;
                   const subEvents=ev.subEvents||[];
                   const {shownTasks,shownSteps}=fitBlockRows(height,{note:showNote,time:showTime,checkIn:showCheckIn,tasks:blockTasks.length,steps:subEvents.length});
@@ -1337,6 +1381,7 @@ export default function CalendarPage({
                               aria-label={`${blockTasks.length} task${blockTasks.length===1?'':'s'}, ${tasksDone} done`}
                             ><ListChecks size={9} strokeWidth={2.5} />{tasksDone}/{blockTasks.length}</span>
                           )}
+                          {status==='done' && <Check size={11} strokeWidth={3.5} className="cal-event-donecheck" aria-label="Done" />}
                           <span className="cal-event-title-text">{ev.title}</span>
                         </div>
                         {showNote&&<div className="cal-event-note">{noteLine}</div>}
@@ -1372,8 +1417,9 @@ export default function CalendarPage({
                         )}
                       </div>
                       <div className="cal-event-actions">
-                        {!done && onStartFocus && <button className="cal-event-btn cal-event-focus" onClick={(e)=>{e.stopPropagation();cancelHoverCard();onStartFocus(ev);}} title="Start focus"><Play size={11} strokeWidth={3} /></button>}
-                        <button className={`cal-event-btn cal-event-complete ${status==='done'?'cal-event-complete--done':''}`} onClick={(e)=>{ if (status!=='done') openCheckIn(ev,e); else e.stopPropagation(); }} title={status==='done'?'Done':'Check in: done, partly or skipped'}>{status==='done' ? <Check size={11} strokeWidth={3} /> : <Circle size={11} strokeWidth={3} />}</button>
+                        {!done && status!=='skipped' && onStartFocus && <button className="cal-event-btn cal-event-focus" onClick={(e)=>{e.stopPropagation();cancelHoverCard();onStartFocus(ev);}} title="Start focus" aria-label="Start focus"><Play size={11} strokeWidth={3} /></button>}
+                        {status!=='skipped' && <button className={`cal-event-btn cal-event-complete ${status==='done'?'cal-event-complete--done':''}`} onClick={(e)=>quickStatus(ev,'done',e)} title={status==='done'?'Done. Tap to undo':'Mark done'} aria-label={`Mark ${ev.title} done`} aria-pressed={status==='done'}><Check size={12} strokeWidth={3} /></button>}
+                        {status!=='done' && <button className={`cal-event-btn cal-event-skip ${status==='skipped'?'cal-event-skip--on':''}`} onClick={(e)=>quickStatus(ev,'skipped',e)} title={status==='skipped'?'Skipped. Tap to undo':'Mark skipped'} aria-label={`Mark ${ev.title} skipped`} aria-pressed={status==='skipped'}><SkipForward size={11} strokeWidth={3} /></button>}
                         <button className="cal-event-btn cal-event-duplicate" onClick={(e)=>duplicateEvent(ev,e)} title="Duplicate"><Copy size={11} strokeWidth={3} /></button>
                         <button className="cal-event-btn cal-event-delete" onClick={(e)=>requestDelete(ev,e)} title="Delete"><X size={11} strokeWidth={3} /></button>
                       </div>
@@ -1467,12 +1513,12 @@ export default function CalendarPage({
 
                 <div className="cal-month-events">
                   {dayEvs.slice(0,3).map((ev,ei)=>{
-                    const done=isInstanceCompleted(ev);
+                    const status=getBlockOutcome(ev)?.status;
                     return (
-                      <div key={`${ev.id}-${ei}`} className={`cal-month-chip ${done?'cal-month-chip--done':''}`}
+                      <div key={`${ev.id}-${ei}`} className={`cal-month-chip ${status==='done'||status==='skipped'?`cal-month-chip--${status}`:''}`}
                         style={{'--chip-color':blockColor(ev, categoryColors)}}
                         onClick={(e)=>{e.stopPropagation();openEdit(ev);}}>
-                        {ev.title}
+                        {status==='done' && <Check size={9} strokeWidth={3.5} className="cal-month-chip-check" aria-label="Done" />}{ev.title}
                       </div>
                     );
                   })}
@@ -1673,7 +1719,7 @@ export default function CalendarPage({
     const outcome = getBlockOutcome(ev);
     const missed = !outcome && ev._instanceDate >= PLAN_KEPT_START && getBlockStatus(ev, nowMs) === 'missed';
     const subEvents = ev.subEvents || [];
-    const bonusTasks = ev.bonusTasks || [];
+    const bonusTasks = tasksInBlock(ev);
     const notes = (ev.notes || '').trim();
     const recurDays = ev.recurrenceDays?.length ? ev.recurrenceDays : [weekdayOfDateKey(ev.date)];
     const recurLabel = ev.recurrence === 'daily'
@@ -1925,6 +1971,34 @@ export default function CalendarPage({
                 <label className="cal-label">Title</label>
                 <input className="cal-input" placeholder="Time block title…" value={form.title} onChange={e=>setForm(f=>({...f,title:e.target.value}))} autoFocus />
               </div>
+              {editingInstance && (() => {
+                const outcome = getBlockOutcome(editingInstance);
+                const status = outcome?.status || 'pending';
+                return (
+                  <div className="cal-field">
+                    <label className="cal-label">Status{editingInstance.recurrence && editingInstance.recurrence !== 'none' ? ` · ${dayLabel(editingInstance._instanceDate, todayKey)}` : ''}</label>
+                    <div className="cal-status-row" role="radiogroup" aria-label="Status">
+                      {BLOCK_STATUS_OPTIONS.map((option) => (
+                        <button key={option.id} type="button" role="radio" aria-checked={status===option.id}
+                          className={`cal-status-btn ${status===option.id?`cal-status-btn--${option.id}`:''}`}
+                          onClick={()=>onCheckInBlock?.(editingInstance, option.id)}>
+                          <option.Icon size={12} strokeWidth={2.8} />{option.label}
+                        </button>
+                      ))}
+                    </div>
+                    {status === 'skipped' && (
+                      <div className="cal-status-reasons" role="group" aria-label="Why did it slip?">
+                        <span>Why?</span>
+                        {SKIP_REASONS.map((reason) => (
+                          <button key={reason} type="button" aria-pressed={outcome.reason===reason}
+                            className={`cal-status-reason ${outcome.reason===reason?'cal-status-reason--on':''}`}
+                            onClick={()=>onCheckInBlock?.(editingInstance, 'skipped', reason)}>{reason}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {(() => {
                 // Auto = the AI's earlier pick (title unchanged) or a keyword match; with
                 // neither, the block shows as Other until App's background sort answers.
@@ -2017,10 +2091,14 @@ export default function CalendarPage({
               <div className="cal-field">
                 <label className="cal-label">Tasks</label>
                 <div className="cal-bonus-list">
-                  {(form.bonusTasks||[]).map((task, index)=>{
+                  {[
+                    ...(form.planTaskId != null && todoById.has(String(form.planTaskId)) ? [{ ...linkedBlockTask(todoById.get(String(form.planTaskId))), fromPlan: true }] : []),
+                    ...(form.bonusTasks||[]),
+                  ].map((task, index)=>{
                     const normalizedTask = normalizeBonusTask(task, index);
+                    const linked = normalizedTask.taskId != null;
                     const completionEvent = editingEvent
-                      ? { ...normalizeEvent(editingEvent), _instanceDate: form.date }
+                      ? { ...normalizeEvent(editingEvent), _instanceDate: editingDate }
                       : null;
                     const bonusDone = completionEvent
                       ? isTaskInBlockDone(normalizedTask, completionEvent)
@@ -2038,12 +2116,26 @@ export default function CalendarPage({
                         </button>
                       )}
                       <div className="cal-bonus-main">
-                        <span className="cal-bonus-name">{normalizedTask.title}</span>
+                        <span className="cal-bonus-name">{(linked && todoById.get(String(normalizedTask.taskId))?.text) || normalizedTask.title}</span>
+                        {linked && <span className="cal-bonus-linked"><Link2 size={10} strokeWidth={2.5} />From your tasks</span>}
                       </div>
-                      <button type="button" className="cal-subevent-del" onClick={()=>removeBonusTask(normalizedTask.id)}><X size={12} /></button>
+                      <button type="button" className="cal-subevent-del"
+                        onClick={()=>(task.fromPlan ? setForm(f=>({...f,planTaskId:null})) : removeBonusTask(normalizedTask.id))}
+                        title={linked ? 'Unlink' : 'Remove'} aria-label={`${linked ? 'Unlink' : 'Remove'} ${normalizedTask.title}`}><X size={12} /></button>
                     </div>
                   )})}
                 </div>
+                {(linkableTasks.today.length > 0 || linkableTasks.later.length > 0) && (
+                  <select className="cal-input cal-link-select" value="" onChange={(e)=>linkTaskToForm(e.target.value)} aria-label="Link a task from your list">
+                    <option value="">Link a task from your list…</option>
+                    {linkableTasks.today.length > 0 && (
+                      <optgroup label="Today">{linkableTasks.today.map((t)=><option key={t.id} value={String(t.id)}>{t.text}</option>)}</optgroup>
+                    )}
+                    {linkableTasks.later.length > 0 && (
+                      <optgroup label="Later">{linkableTasks.later.map((t)=><option key={t.id} value={String(t.id)}>{t.text}</option>)}</optgroup>
+                    )}
+                  </select>
+                )}
                 <div className="cal-bonus-builder">
                   <div className="cal-field-row">
                     <div className="cal-field">
