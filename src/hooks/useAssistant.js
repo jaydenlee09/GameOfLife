@@ -318,7 +318,7 @@ export default function useAssistant({ state, setters, setChatHistory, setActivi
   const draftGoal = useCallback((input) => coach(generateGoalDraft, { input }, 'draft'), [coach]);
   const suggestNextStep = useCallback((goal, opts) => coach(generateNextStep, { goal }, 'step', opts), [coach]);
   const getUnstuck = useCallback((goal) => coach(generateUnstuck, { goal }, 'unstuck'), [coach]);
-  const recalibrateGoals = useCallback(() => coach(generateRecalibration, {}, 'recalibration'), [coach]);
+  const recalibrateGoals = useCallback((goalId = null) => coach(generateRecalibration, { goalId }, 'recalibration'), [coach]);
   // Weekly Reset: drafts the week's reflection + next week's plan; the page saves it.
   const draftWeek = useCallback((args) => coach(generateResetDraft, args, 'draft'), [coach]);
   // Morning journal: one coach read at a time, even if the journal is reopened while it's on its way.

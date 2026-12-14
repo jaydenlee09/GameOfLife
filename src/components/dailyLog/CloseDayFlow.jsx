@@ -23,6 +23,7 @@ import { getExperimentTicks } from '../../utils/weeklyReset';
 import { getMondayOf } from '../../utils/statsInsights';
 import { Block, Segmented } from './Blocks';
 import HealthQuick from './HealthQuick';
+import GoalWeekCheck from '../goals/GoalWeekCheck';
 import { WinGoalNote } from '../goals/GoalMorning';
 import HabitChecklist from './HabitChecklist';
 import LogReviewSection from './LogReview';
@@ -333,6 +334,9 @@ const CheckInStep = ({ entry, updateField, todayKey, habits, habitHandlers, onTo
       {getNightlyGoals(goalCheckIn.goals).length > 0 && (
         <Block Icon={Flag} title="Did you move a goal today?" hint="Tap the ones you did" area="goals">
           <GoalCheckIn todayKey={todayKey} {...goalCheckIn} />
+          <GoalWeekCheck goals={goalCheckIn.goals} goalData={goalCheckIn.goalData} now={goalCheckIn.now} api={goalCheckIn.goalWeek} week={goalCheckIn.now.getDay() === 0 ? undefined : null}>
+            {(list) => <div className="gw-inset gw-inset--after"><h4 className="gw-inset-title">Going into next week: keep, change or drop?</h4>{list}</div>}
+          </GoalWeekCheck>
         </Block>
       )}
 
@@ -724,7 +728,7 @@ const CloseDayFlow = ({
   todayKey, entry, updateField, updateArrayField, logs, logReviews, commitmentArchive,
   onResolveCommitment, onCommitmentLocked, habits, onToggleHabitDay, habitHandlers,
   healthLog, setHealthLog, foodLog, setFoodLog, foodPoints, setFoodPoints,
-  goals, setGoals, todos, pomodoroSessions, northStar, logPatterns, xpLog, calendarEvents, noPhoneBlocks = NO_BLOCKS, reviewingDate, onSubmitLog, onOpenAssistant, lessonHandlers, improveHandlers, onNavigate,
+  goals, setGoals, goalWeek, todos, pomodoroSessions, northStar, logPatterns, xpLog, calendarEvents, noPhoneBlocks = NO_BLOCKS, reviewingDate, onSubmitLog, onOpenAssistant, lessonHandlers, improveHandlers, onNavigate,
   experiment, modeSwitch,
 }) => {
   const reduceMotion = useReducedMotion();
@@ -884,7 +888,7 @@ const CloseDayFlow = ({
                   habitHandlers={habitHandlers}
                   onToggleHabitDay={onToggleHabitDay}
                   health={{ healthLog, setHealthLog, foodLog, setFoodLog, foodPoints, setFoodPoints }}
-                  goalCheckIn={{ goals, setGoals, goalData: { todos, habits, pomodoroSessions, calendarEvents }, now }}
+                  goalCheckIn={{ goals, setGoals, goalWeek, goalData: { todos, habits, pomodoroSessions, calendarEvents }, now }}
                   experiment={experiment && experiment.week === getMondayOf(todayKey) ? experiment : null}
                   logs={logs}
                 />

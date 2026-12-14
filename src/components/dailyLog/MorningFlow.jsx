@@ -124,11 +124,11 @@ const TopThree = ({ todos, setTodos, todayKey }) => {
   );
 };
 
-const FocusStep = ({ morning, setMorning, suggestions, todos, setTodos, todayKey, coachRead, goals, goalData, goalIdeas, now }) => (
+const FocusStep = ({ morning, setMorning, suggestions, todos, setTodos, todayKey, coachRead, goals, goalData, goalIdeas, goalWeek, now }) => (
   <>
     {coachRead}
 
-    <MorningGoals goals={goals} goalData={goalData} ideas={goalIdeas} winGoalId={morning.winGoalId} onPick={setMorning} now={now} />
+    <MorningGoals goals={goals} goalData={goalData} ideas={goalIdeas} weekApi={goalWeek} winGoalId={morning.winGoalId} onPick={setMorning} now={now} />
 
     <Block Icon={Flag} title="Today is a win if I…" hint="Just one thing" area="win">
       <input
@@ -408,7 +408,7 @@ const LockedIn = ({ morning, todayKey, todos, setTodos, identityRun, plannedToda
 
 const MorningFlow = ({
   todayKey, entry, updateField, logs, commitmentArchive, healthLog, setHealthLog,
-  todos = [], setTodos, goals, setGoals, goalData, goalIdeas, northStar, weekPriority, calendarEvents,
+  todos = [], setTodos, goals, setGoals, goalData, goalIdeas, goalWeek, northStar, weekPriority, calendarEvents,
   onPlanDay, onStartFocus, onNavigate, modeSwitch, ai = null, saveMorning,
 }) => {
   const reduceMotion = useReducedMotion();
@@ -619,6 +619,7 @@ const MorningFlow = ({
                   goals={goals}
                   goalData={goalData}
                   goalIdeas={goalIdeas}
+                  goalWeek={goalWeek}
                   now={now}
                   todos={todos}
                   setTodos={setTodos}

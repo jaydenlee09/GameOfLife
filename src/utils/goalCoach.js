@@ -13,7 +13,7 @@
 import {
   describeGoal, getGoalActivity, getGoalPace, getGoalProgress, getActiveGoals, getFocusGoals,
   goalDateKey, makeGoal, patchGoal, addMilestone, paceLabel,
-  goalForTag, cleanWeeklyTarget,
+  goalForTag, cleanWeeklyTarget, weeklyLabel,
 } from './goalUtils';
 import { makeTask } from './taskUtils';
 import { knownTags, tagKey } from './taskTags';
@@ -82,6 +82,7 @@ const goalFacts = (goal, state, now) => ({
   title: goal.title,
   summary: describeGoal(goal, state, now),
   deadline: goal.deadline || null,
+  ...(goal.weeklyTarget ? { daysPerWeek: goal.weeklyTarget } : {}),
   ...(goal.targetValue != null ? { number: `${goal.currentValue || 0}/${goal.targetValue}${goal.unit ? ` ${goal.unit}` : ''}` } : {}),
   milestonesDone: (goal.milestones || []).filter((m) => m.completed).map((m) => m.text),
   milestonesOpen: (goal.milestones || []).filter((m) => !m.completed).map((m) => m.text),
@@ -309,7 +310,7 @@ export const RECALIBRATE_SCHEMA = {
         changes: ARR({
           type: 'OBJECT',
           properties: {
-            type: ENUM(CHANGE_TYPES, 'moveDeadline (date), setTarget (target, number goals only), addMilestone (text), dropMilestone (milestoneId of an open milestone), addTask (text, for next week).'),
+            type: ENUM(CHANGE_TYPES, 'moveDeadline (date), setTarget (target, number goals; for a goal with daysPerWeek, the new days per week, 1-7), addMilestone (text), dropMilestone (milestoneId of an open milestone), addTask (text, for next week).'),
             date: STR('moveDeadline: the new YYYY-MM-DD.'),
             target: INT('setTarget: the new target.'),
             text: STR('addMilestone / addTask: the text, max 80 characters.'),
@@ -332,12 +333,18 @@ RULES:
 - If they're behind, prefer making next week smaller and concrete (an addTask, a smaller addMilestone) before moving the deadline. Move the deadline only when the pace makes it clearly unreachable.
 - If it's going well, say so and change nothing, or add the next step.
 - Every goal needs at least one concrete step for next week: if it has no open milestone or task, add one. For goals with a number, add tasks, not milestones.
+- A goal with daysPerWeek is a routine: judge it by days kept. If they missed most of it, suggest fewer days; give it tasks only when one would really help, never milestones.
 - Use only ids from the data. Max 3 changes per goal.
 ${COACH_VOICE}`;
 
-export const buildRecalibrateContext = (state, now = new Date()) => ({
+/** The goals a recalibration covers: just `goalId`, or the focus goals. */
+const goalsToRecalibrate = (state, goalId) => (goalId != null
+  ? getActiveGoals(state.goals).filter((g) => String(g.id) === String(goalId))
+  : getFocusGoals(state.goals));
+
+export const buildRecalibrateContext = (state, now = new Date(), goalId = null) => ({
   ...baseContext(state, now),
-  goals: getFocusGoals(state.goals).map((g) => {
+  goals: goalsToRecalibrate(state, goalId).map((g) => {
     const a = getGoalActivity(g, state, now);
     const pace = getGoalPace(g, now);
     return {
@@ -360,12 +367,13 @@ const normalizeChange = (c, goal, now) => {
   }
   if (c?.type === 'setTarget') {
     const target = Math.round(Number(c.target));
+    if (goal.weeklyTarget) return target >= 1 && target <= 7 && target !== goal.weeklyTarget ? { type: 'setTarget', target, perWeek: true, reason } : null;
     return goal.targetValue != null && target > 0 && target !== goal.targetValue ? { type: 'setTarget', target, reason } : null;
   }
   if (c?.type === 'addMilestone' || c?.type === 'addTask') {
     const text = toText(c.text, 90);
-    // A number goal's % comes from the number: a milestone would replace it, so it's a task.
-    const type = c.type === 'addMilestone' && goal.targetValue != null ? 'addTask' : c.type;
+    // A number or weekly goal's % comes from its own count: a milestone would replace it, so it's a task.
+    const type = c.type === 'addMilestone' && (goal.targetValue != null || goal.weeklyTarget) ? 'addTask' : c.type;
     return text ? { type, text, reason } : null;
   }
   if (c?.type === 'dropMilestone') {
@@ -394,21 +402,21 @@ export const normalizeRecalibration = (raw, goals, now = new Date()) => {
   return out;
 };
 
-export const generateRecalibration = async ({ state, generate, now = new Date() }) => {
-  const context = buildRecalibrateContext(state, now);
+export const generateRecalibration = async ({ state, generate, goalId = null, now = new Date() }) => {
+  const context = buildRecalibrateContext(state, now, goalId);
   if (!context.goals.length) throw new Error('No open goals to review.');
   const raw = await run(generate, {
     systemPrompt: buildRecalibrateSystemPrompt(state.user?.name || 'the user'),
     context,
     schema: RECALIBRATE_SCHEMA,
   });
-  return { at: now.getTime(), goals: normalizeRecalibration(raw, getFocusGoals(state.goals), now) };
+  return { at: now.getTime(), goals: normalizeRecalibration(raw, goalsToRecalibrate(state, goalId), now) };
 };
 
 /** Applies one change: returns { goal } (the updated goal) and/or { task } (to add). */
 export const applyCoachChange = (goal, change, now = Date.now()) => {
   if (change.type === 'moveDeadline') return { goal: patchGoal(goal, { deadline: change.date }, now) };
-  if (change.type === 'setTarget') return { goal: patchGoal(goal, { targetValue: change.target }, now) };
+  if (change.type === 'setTarget') return { goal: patchGoal(goal, change.perWeek ? { weeklyTarget: change.target } : { targetValue: change.target }, now) };
   if (change.type === 'addMilestone') return { goal: addMilestone(goal, change.text, now) };
   if (change.type === 'dropMilestone') {
     return { goal: patchGoal(goal, { milestones: (goal.milestones || []).filter((m) => String(m.id) !== String(change.milestoneId) || m.completed) }, now) };
@@ -423,6 +431,7 @@ export const changeLabel = (change) => {
     const [y, m, d] = change.date.split('-').map(Number);
     return `Move deadline to ${new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
   }
+  if (change.type === 'setTarget' && change.perWeek) return `Change to ${weeklyLabel(change.target).toLowerCase()}`;
   if (change.type === 'setTarget') return `Change target to ${change.target}`;
   if (change.type === 'addMilestone') return `Add milestone: ${change.text}`;
   if (change.type === 'dropMilestone') return `Drop milestone: ${change.text}`;

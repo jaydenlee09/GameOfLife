@@ -1,23 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './GoalsPage.css';
 import {
-  X, Pin, Pencil, Flame, Plus, ArrowUp, ChevronDown, Check, Play, Trash2,
+  CalendarDays, X, Pin, Pencil, Flame, Plus, ArrowUp, ChevronDown, Check, Play, Trash2,
   ListChecks, Timer, CalendarCheck, Flag, CircleCheck, CalendarPlus, Sparkles, Loader2, LifeBuoy,
 } from 'lucide-react';
 import NorthStarCard from './NorthStarCard';
 import DeadlineChips from './goals/DeadlineChips';
+import GoalEditModal from './goals/GoalEditModal';
+import GoalWeekCheck from './goals/GoalWeekCheck';
 import GoalDraftSheet from './goals/GoalDraftSheet';
 import GoalIdeas from './goals/GoalIdeas';
 import { GoalTagChip, GoalRepeatChip } from './goals/GoalChips';
 import {
   getGoalProgress, getGoalActivity, getGoalStatus, getFocusGoals, getNextStep, deadlineLabel,
-  lastMovedLabel, toggleMilestone, toggleGoalCompleted, readGoalTitle, weeklyLabel, setGoalTag, cleanWeeklyTarget,
+  lastMovedLabel, toggleMilestone, toggleGoalCompleted, readGoalTitle, weeklyLabel, applyGoalEdit, goalForTag,
   setGoalCheckin, pushDeadline, makeGoal, patchGoal, addMilestone, goalDateKey, getGoalPace, shortDay,
   MILESTONE_XP, FOCUS_GOAL_LIMIT,
 } from '../utils/goalUtils';
 import { draftToRecords, scheduleStep, freeTags } from '../utils/goalCoach';
 import { hasAssistantApiKey } from '../utils/assistantUtils';
 import { makeTask } from '../utils/taskUtils';
+import { RESET_FROM_HOUR } from '../utils/weeklyReset';
 import { getHabitStreak } from '../utils/habitUtils';
 import { knownTags, tagKey } from '../utils/taskTags';
 
@@ -43,12 +46,16 @@ const EVENT_META = {
 function GoalQuickAdd({ onAdd, onShape, now, autoFocus, tagProps, openTags }) {
   const [title, setTitle] = useState('');
   const [deadline, setDeadline] = useState(null);
+  const [pickingDate, setPickingDate] = useState(false);
   const [tagPick, setTagPick] = useState(undefined);
   const [repeatPick, setRepeatPick] = useState(undefined);
   const read = readGoalTitle(title, openTags);
   const tag = tagPick === undefined ? read.tag : tagPick;
   const weeklyTarget = repeatPick === undefined ? read.weeklyTarget : repeatPick;
-  const clear = () => { setTitle(''); setDeadline(null); setTagPick(undefined); setRepeatPick(undefined); };
+  // The title names a tag another goal has: say so, since a tag counts for one goal only.
+  const takenTag = tag || tagPick === null ? null : readGoalTitle(title, tagProps.tags.map((t) => t.name)).tag;
+  const takenBy = takenTag ? goalForTag(tagProps.goals, takenTag) : null;
+  const clear = () => { setTitle(''); setDeadline(null); setPickingDate(false); setTagPick(undefined); setRepeatPick(undefined); };
 
   const submit = (e) => {
     e.preventDefault();
@@ -81,124 +88,18 @@ function GoalQuickAdd({ onAdd, onShape, now, autoFocus, tagProps, openTags }) {
       <div className="gp-chips">
         <GoalTagChip {...tagProps} value={tag} onChange={setTagPick} />
         <GoalRepeatChip value={weeklyTarget} onChange={setRepeatPick} />
-        <span className="gp-chips-sep" aria-hidden="true" />
-        <DeadlineChips value={deadline} onChange={setDeadline} now={now} />
+        <button type="button" className={`gp-chip${deadline ? ' gp-chip--on' : ''}`} onClick={() => setPickingDate((v) => !v)} aria-expanded={pickingDate}>
+          <CalendarDays size={12} /> {deadline ? `By ${shortDay(deadline, goalDateKey(now))}` : 'No date'} <ChevronDown size={11} className={pickingDate ? 'gp-rot' : ''} />
+        </button>
       </div>
+      {pickingDate && <DeadlineChips value={deadline} onChange={(d) => { setDeadline(d); setPickingDate(false); }} now={now} />}
       {tag && <p className="gp-add-hint">Every {tag} task you finish from now on counts toward this goal.</p>}
+      {takenBy && <p className="gp-add-hint">{takenTag} tasks already count toward “{takenBy.title}”. Give this one its own tag, or link tasks to it yourself.</p>}
     </form>
   );
 }
 
 // ─── Edit modal ──────────────────────────────────────────────────────────────
-
-function GoalEditModal({ goal, now, onClose, onSave, tagProps }) {
-  const [tag, setTag] = useState(goal.tag || null);
-  const [weeklyTarget, setWeeklyTarget] = useState(goal.weeklyTarget || null);
-  const [showMore, setShowMore] = useState(goal.targetValue != null || !!(goal.obstacle?.trim() || goal.ifThenPlan?.trim() || goal.notes?.trim()));
-  const [title, setTitle] = useState(goal.title || '');
-  const [deadline, setDeadline] = useState(goal.deadline || null);
-  const [trackNumeric, setTrackNumeric] = useState(goal.targetValue != null);
-  const [targetValue, setTargetValue] = useState(goal.targetValue ?? '');
-  const [unit, setUnit] = useState(goal.unit || '');
-  const [showWoop, setShowWoop] = useState(!!(goal.obstacle?.trim() || goal.ifThenPlan?.trim()));
-  const [obstacle, setObstacle] = useState(goal.obstacle || '');
-  const [ifThenPlan, setIfThenPlan] = useState(goal.ifThenPlan || '');
-  const [notes, setNotes] = useState(goal.notes || '');
-
-  const submit = (e) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    onSave({
-      title: title.trim(),
-      deadline,
-      tag,
-      weeklyTarget,
-      targetValue: !weeklyTarget && trackNumeric && targetValue !== '' && Number(targetValue) > 0 ? Number(targetValue) : null,
-      unit: !weeklyTarget && trackNumeric ? unit.trim() : '',
-      obstacle: obstacle.trim(),
-      ifThenPlan: ifThenPlan.trim(),
-      notes,
-    });
-  };
-
-  return (
-    <div className="gp-modal-overlay" onClick={onClose}>
-      <div className="gp-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Edit goal">
-        <div className="gp-modal-header">
-          <h2 className="gp-modal-title">Edit goal</h2>
-          <button type="button" className="gp-modal-close" onClick={onClose} aria-label="Close"><X size={16} /></button>
-        </div>
-        <form onSubmit={submit} className="gp-modal-form">
-          <label className="gp-field-group">
-            <span className="gp-label">Goal</span>
-            <input className="gp-text-input" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
-          </label>
-
-          <div className="gp-field-group">
-            <span className="gp-label">Deadline</span>
-            <DeadlineChips value={deadline} onChange={setDeadline} now={now} />
-          </div>
-
-          <div className="gp-field-group">
-            <span className="gp-label">Tag and rhythm <span className="gp-label-hint">(tasks with the tag count toward it)</span></span>
-            <div className="gp-chips">
-              <GoalTagChip {...tagProps} ownId={goal.id} value={tag} onChange={setTag} />
-              <GoalRepeatChip value={weeklyTarget} onChange={setWeeklyTarget} />
-            </div>
-          </div>
-
-          <button type="button" className="gp-woop-toggle" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore}>
-            {showMore ? '− Less' : '+ More'} <span className="gp-label-hint">(number, obstacle plan, notes)</span>
-          </button>
-
-          {showMore && <>
-          {!weeklyTarget && <div className="gp-field-group">
-            <label className="gp-field-checkbox-label">
-              <input type="checkbox" checked={trackNumeric} onChange={(e) => setTrackNumeric(e.target.checked)} />
-              Track a number <span className="gp-label-hint">(e.g. run 50 miles)</span>
-            </label>
-            {trackNumeric && (
-              <div className="gp-numeric-inputs">
-                <input type="number" min="1" className="gp-text-input gp-numeric-target-input" value={targetValue}
-                  onChange={(e) => setTargetValue(e.target.value)} placeholder="Target" />
-                <input type="text" className="gp-text-input" value={unit}
-                  onChange={(e) => setUnit(e.target.value)} placeholder="Unit (miles, books…)" />
-              </div>
-            )}
-          </div>}
-
-          <div className="gp-field-group">
-            <button type="button" className="gp-woop-toggle" onClick={() => setShowWoop((v) => !v)}>
-              {showWoop ? '− Hide' : '+ Add'} obstacle plan <span className="gp-label-hint">(if-then plans boost follow-through)</span>
-            </button>
-            {showWoop && (
-              <>
-                <label className="gp-field-group">
-                  <span className="gp-label">Biggest obstacle</span>
-                  <textarea className="gp-textarea" rows={2} value={obstacle} onChange={(e) => setObstacle(e.target.value)}
-                    placeholder="What's most likely to get in the way?" />
-                </label>
-                <label className="gp-field-group">
-                  <span className="gp-label">If that happens, I will…</span>
-                  <textarea className="gp-textarea" rows={2} value={ifThenPlan} onChange={(e) => setIfThenPlan(e.target.value)}
-                    placeholder="If [obstacle happens], then I will…" />
-                </label>
-              </>
-            )}
-          </div>
-
-          <label className="gp-field-group">
-            <span className="gp-label">Notes <span className="gp-label-hint">(optional)</span></span>
-            <textarea className="gp-textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
-          </label>
-          </>}
-
-          <button type="submit" className="gp-submit-btn" disabled={!title.trim()}>Save</button>
-        </form>
-      </div>
-    </div>
-  );
-}
 
 // ─── Card pieces ─────────────────────────────────────────────────────────────
 
@@ -495,7 +396,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
 const GoalsPage = ({
   northStar, onSaveNorthStar, goals = [], setGoals, todos = [], setTodos, onLogActivity, habits = [], setHabits,
   pomodoroSessions = [], calendarEvents = [], setCalendarEvents, plannerSettings, onCompleteTask, onStartFocus, coachApi,
-  taskTags, onCreateTag, onSaveGoal, onDropGoal, goalIdeas,
+  taskTags, onCreateTag, onSaveGoal, onDropGoal, goalIdeas, goalWeek,
 }) => {
   const [expandedId, setExpandedId] = useState(null);
   const [drafting, setDrafting] = useState(null); // the rough text, while the AI draft sheet is open
@@ -674,6 +575,20 @@ const GoalsPage = ({
 
       <GoalQuickAdd onAdd={addGoal} onShape={(text) => setDrafting(text)} now={now} autoFocus={active === 0} tagProps={tagProps} openTags={freeTags({ goals, todos, user: { taskTags } })} />
 
+      {(now.getDay() !== 0 || now.getHours() >= RESET_FROM_HOUR) && (
+        <GoalWeekCheck goals={goals} goalData={data} now={now} api={goalWeek}>
+          {(list) => (
+            <section className="gp-section gp-week">
+              <div className="gp-section-header">
+                <h2 className="gp-section-title">{now.getDay() === 0 ? 'Going into next week' : 'Going into this week'}</h2>
+                <span className="gp-section-hint">Keep, change or drop each goal</span>
+              </div>
+              {list}
+            </section>
+          )}
+        </GoalWeekCheck>
+      )}
+
       {goalIdeas?.ideas.length > 0 && (
         <section className="gp-section">
           <div className="gp-section-header">
@@ -736,10 +651,7 @@ const GoalsPage = ({
           now={now}
           onClose={() => setEditingId(null)}
           tagProps={tagProps}
-          onSave={({ tag, weeklyTarget, ...fields }) => {
-            replace(editing.id, patchGoal(setGoalTag(editing, tag), { ...fields, weeklyTarget: cleanWeeklyTarget(weeklyTarget) }));
-            setEditingId(null);
-          }}
+          onSave={(fields) => { replace(editing.id, applyGoalEdit(editing, fields)); setEditingId(null); }}
         />
       )}
     </div>

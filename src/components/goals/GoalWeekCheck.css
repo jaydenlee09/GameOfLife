@@ -1,0 +1,32 @@
+.gw-list { display: flex; flex-direction: column; gap: 0.9rem; }
+.gw-goal { display: flex; flex-direction: column; gap: 0.6rem; }
+.gw-goal + .gw-goal { padding-top: 0.9rem; border-top: 1px solid var(--separator); }
+.gw-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.gw-main { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.gw-title { font-size: 0.94rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.gw-line { font-size: 0.78rem; color: var(--text-secondary); }
+.gw-line.is-good { color: var(--success); }
+.gw-row .cd-seg { flex-shrink: 0; }
+.gw-row .cd-seg-btn { min-width: 74px; }
+
+.gw-change { display: flex; flex-direction: column; gap: 0.6rem; }
+.gw-change-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.gw-change .cd-chip { flex: 0 0 auto; width: auto; white-space: nowrap; }
+.gw-error { margin: 0; font-size: 0.8rem; color: var(--danger); }
+.gw-none { margin: 0; font-size: 0.78rem; color: var(--success); }
+.gw-coach { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.75rem 0.85rem; border: 1px solid var(--separator); border-radius: 12px; background: rgba(255, 255, 255, 0.025); }
+.gw-verdict { margin: 0; font-size: 0.84rem; line-height: 1.45; color: var(--text-secondary); }
+.gw-verdict svg { color: var(--accent); vertical-align: -2px; }
+.gw-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.gw-suggestion-text { min-width: 0; display: flex; flex-direction: column; font-size: 0.86rem; color: var(--text-primary); overflow-wrap: anywhere; }
+.gw-suggestion-text small { font-size: 0.75rem; color: var(--text-tertiary); }
+.gw-applied { flex-shrink: 0; display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.76rem; font-weight: 600; color: var(--success); }
+
+/* Inside a card that has its own content (Close the Day, Monday's Focus step) */
+.gw-inset { display: flex; flex-direction: column; gap: 0.7rem; padding-bottom: 1rem; margin-bottom: 1rem; border-bottom: 1px solid var(--separator); }
+.gw-inset--after { padding: 1rem 0 0; margin: 1rem 0 0; border-bottom: none; border-top: 1px solid var(--separator); }
+.gw-inset-title { margin: 0; font-size: 0.9rem; font-weight: 600; color: var(--text-primary); }
+
+@media (max-width: 640px) {
+  .gw-row { flex-direction: column; align-items: stretch; gap: 0.6rem; }
+}

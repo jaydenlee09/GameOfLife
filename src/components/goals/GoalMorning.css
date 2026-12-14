@@ -15,7 +15,7 @@
 .gm-goal-main { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
 .gm-goal-title { font-size: 0.92rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
 .gm-goal-sub { font-size: 0.78rem; color: var(--text-secondary); overflow-wrap: anywhere; }
-.gm-pick { flex-shrink: 0; }
+.gm-goal .gm-pick { flex: 0 0 auto; width: auto; white-space: nowrap; }
 
 .gm-win-note { display: flex; align-items: center; gap: 0.4rem; margin: 0.6rem 0 0; font-size: 0.78rem; color: var(--accent); }
 .gm-win-note span { min-width: 0; overflow-wrap: anywhere; }
@@ -25,7 +25,7 @@
 
 @media (max-width: 560px) {
   .gm-goal { flex-direction: column; align-items: stretch; gap: 0.55rem; }
-  .gm-pick { justify-content: center; min-height: 40px; }
+  .gm-goal .gm-pick { width: 100%; justify-content: center; min-height: 40px; }
 }
 
 /* The journal's two-column layout on wide screens */

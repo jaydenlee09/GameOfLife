@@ -16,14 +16,15 @@
 //                                 experiment: 'keep'|'tweak'|'drop' }  how the previous
 //                                         review's plan went
 //   draft                       the AI's suggestions, saved once per week
-//   goalCoach                   the goal recalibration (goalCoach.js)
+//   goalCoach                   (reviews before 2026-12) the goal recalibration; goals are now
+//                                         checked one by one at the top of Plan (goalWeek.js)
 //   seen                        { [step]: true } once a step was opened
 //   completedAt, stats          set when the week is locked in
 // Each Daily Log entry may carry experiment: { week, text, done } — the nightly tick.
 
 import { computeDailyScore, getEarliestActivityKey, shiftDateKey, STREAK_THRESHOLD } from './scoreUtils';
 import { getMondayOf, getScoreLeaksForDays, getWeekDeltas } from './statsInsights';
-import { getActiveGoals, getFocusGoals, describeGoal, getGoalActivity } from './goalUtils';
+import { getActiveGoals, describeGoal, getGoalActivity } from './goalUtils';
 import { makeTask } from './taskUtils';
 import { getWeekMornings, morningIfThen, WIN_RESULT_LABELS, PLAN_HELD_LABELS } from './morningJournal';
 import EMOTIONS from './logMeta';
@@ -31,12 +32,11 @@ import EMOTIONS from './logMeta';
 // Sunday from this hour (and Monday, for a week left unreviewed) the app starts asking.
 export const RESET_FROM_HOUR = 17;
 
-export const STEP_KEYS = ['week', 'reflect', 'goals', 'plan', 'commit'];
+export const STEP_KEYS = ['week', 'reflect', 'plan', 'commit'];
 
 export const STEP_META = {
   week: { label: 'Your week', title: 'Here’s how your week actually went.' },
   reflect: { label: 'Reflect', title: 'What should you take from it?' },
-  goals: { label: 'Goals', title: 'Are your goals still on track?' },
   plan: { label: 'Plan', title: 'Make next week a good one.' }, // 'this week' on a late Reset (WeeklyResetFlow)
   commit: { label: 'Commit', title: 'Lock in your week.' },
 };
@@ -223,15 +223,6 @@ export const getComingUp = ({ calendarEvents = [], calendarDayEvents = {}, goals
   return items.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 12);
 };
 
-/** The goals a Reset looks at: the focus goals, plus anything due by the end of the plan week. */
-export const getResetGoals = (goals, reviewKey) => {
-  const planEnd = weekDays(nextWeekOf(reviewKey))[6];
-  return [...new Set([
-    ...getFocusGoals(goals),
-    ...(goals || []).filter((g) => !g.completed && g.deadline && g.deadline <= planEnd),
-  ])];
-};
-
 // ─── Steps ────────────────────────────────────────────────────────────────────
 
 /**
@@ -243,7 +234,6 @@ export const getStepStatus = ({ review, lastPlan }) => {
   return {
     week: !!seen.week && (!lastPlan || ((!lastPlan.priority || !!review?.lastWeek?.priority) && (!lastPlan.experiment || !!review?.lastWeek?.experiment))),
     reflect: !!seen.reflect && (clean(review?.wins).length > 0 || clean(review?.blockers).length > 0),
-    goals: !!seen.goals,
     plan: !!seen.plan && !!review?.priority?.trim(),
     commit: isReviewDone(review),
   };

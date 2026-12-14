@@ -564,6 +564,9 @@ export const cleanWeeklyTarget = (n) => {
   return v >= 1 && v <= 7 ? v : null;
 };
 
+/** The edit form's fields applied to a goal (a new tag starts counting from today). */
+export const applyGoalEdit = (goal, { tag, weeklyTarget, ...fields }) => patchGoal(setGoalTag(goal, tag), { ...fields, weeklyTarget: cleanWeeklyTarget(weeklyTarget) });
+
 /** "5 days a week", "Every day". */
 export const weeklyLabel = (n) => (n >= 7 ? 'Every day' : `${n} day${n === 1 ? '' : 's'} a week`);
 

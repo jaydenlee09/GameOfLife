@@ -6,7 +6,7 @@ import {
   Pencil, Flag, ArrowUpRight, ArrowDownRight, Sun, Compass,
 } from 'lucide-react';
 import { Block, Segmented } from '../dailyLog/Blocks';
-import ResetGoals from './ResetGoals';
+import GoalWeekCheck from '../goals/GoalWeekCheck';
 import {
   STEP_KEYS, STEP_META, getStepStatus, getFirstOpenStep, getWeekScores, getWeekInsights, getPlanResults,
   getComingUp, nextWeekOf, weekDays, formatWeekRange, applyDraft, tidyList,
@@ -445,7 +445,7 @@ const WeekSet = ({ review, planWeek, todayKey, onEdit }) => {
 
 const WeeklyResetFlow = ({
   reviewKey, todayKey, review, updateReview, weeklyReviews, data, logReviews, calendarDayEvents,
-  goalProps, onDraft, onLock, onNavigate,
+  goalWeek, onDraft, onLock,
 }) => {
   const reduceMotion = useReducedMotion();
   const rootRef = useRef(null);
@@ -553,7 +553,11 @@ const WeeklyResetFlow = ({
                 <WeekStep reviewKey={reviewKey} scores={scores} insights={insights} headline={review.draft?.headline} lastPlan={lastPlan} answers={answers} setAnswer={setAnswer} mornings={mornings} patternLines={patternLines} identityRead={review.draft?.identityRead} />
               )}
               {step === 'reflect' && <ReflectStep review={review} update={update} draftUi={draftUi} weekLessons={weekLessons} />}
-              {step === 'goals' && <ResetGoals reviewKey={reviewKey} review={review} updateReview={updateReview} onNavigate={onNavigate} {...goalProps} />}
+              {step === 'plan' && (
+                <GoalWeekCheck goals={data.goals} goalData={data} now={new Date()} api={goalWeek} week={reviewKey}>
+                  {(list) => <Block Icon={Flag} title="Your goals" hint={`Keep, change or drop for ${weekWord}`}>{list}</Block>}
+                </GoalWeekCheck>
+              )}
               {step === 'plan' && <PlanStep review={review} update={update} draftUi={draftUi} planWeek={planWeek} comingUp={comingUp} lastPlan={lastPlan} answers={answers} weekWord={weekWord} />}
               {step === 'commit' && <CommitStep review={review} status={status} onGoTo={goTo} onLock={lock} planWeek={planWeek} />}
 

@@ -1089,7 +1089,6 @@
 
 /* ── Tag, rhythm and "More" ──────────────────────────────────────────────── */
 .gp-chips .gp-chips { display: contents; }
-.gp-chips-sep { width: 1px; height: 18px; background: var(--separator-strong); margin: 0 2px; }
 .gp-chip-clip { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .gp-chip select.gp-chip-date { font-size: 16px; color: var(--text-primary); background: var(--bg-elevated-2); }
 .gp-chip:focus-within { border-color: var(--accent); }
@@ -1126,9 +1125,9 @@
 }
 .gp-more:hover { color: var(--text-primary); }
 .gp-more svg { transition: transform var(--duration) var(--ease); }
-.gp-more .gp-rot { transform: rotate(180deg); }
+.gp-more .gp-rot, .gp-chip .gp-rot { transform: rotate(180deg); }
 
 @media (max-width: 768px) {
   .gp-tag-input { font-size: 16px; }
-  .gp-chips-sep { display: none; }
 }
+.gp-week { padding: 1rem 1.1rem; border: 1px solid var(--glass-border); border-radius: var(--radius-lg); background: rgba(255, 255, 255, 0.03); }

@@ -288,7 +288,7 @@ const LessonsList = ({ logs, onOpen, lessonHandlers }) => {
 const LOOP_LABELS = { yes: 'Yes', partly: 'A little', no: 'Not that day' };
 
 const DailyLogPage = ({
-  logs, setLogs, onCommitmentLocked, commitmentArchive = [], onResolveCommitment, xpLog = [], goals = [], setGoals, goalIdeas, todos = [], setTodos,
+  logs, setLogs, onCommitmentLocked, commitmentArchive = [], onResolveCommitment, xpLog = [], goals = [], setGoals, goalIdeas, goalWeek, todos = [], setTodos,
   pomodoroSessions = [], northStar, logPatterns, weekPriority, onPlanDay, onStartFocus,
   habits = [], setHabits, onToggleHabitDay, healthLog = {}, setHealthLog, foodLog = {}, setFoodLog, foodPoints = { balance: 0 },
   setFoodPoints, logReviews = {}, onSubmitLog, reviewingDate = null, onOpenAssistant,
@@ -511,6 +511,7 @@ const DailyLogPage = ({
             goals={goals}
             setGoals={setGoals}
             goalIdeas={goalIdeas}
+            goalWeek={goalWeek}
             goalData={{ todos, habits, pomodoroSessions, calendarEvents }}
             northStar={northStar}
             weekPriority={weekPriority}
@@ -546,6 +547,7 @@ const DailyLogPage = ({
             setFoodPoints={setFoodPoints}
             goals={goals}
             setGoals={setGoals}
+            goalWeek={goalWeek}
             todos={todos}
             pomodoroSessions={pomodoroSessions}
             northStar={northStar}

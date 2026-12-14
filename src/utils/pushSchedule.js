@@ -188,7 +188,7 @@ export const decidePushes = (now, rawSettings, state, pushState = {}) => {
       id: `weekly_${today}`,
       type: 'weekly',
       title: 'Your Weekly Reset',
-      body: `${lines.length ? `${lines.join(' · ')}. ` : ''}10 minutes to review your week and set up the next one.`,
+      body: `${lines.length ? `${lines.join(' · ')}. ` : ''}10 minutes to review your week${lines.length ? ', keep or change each goal,' : ''} and set up the next one.`,
       page: 'review',
     });
   }

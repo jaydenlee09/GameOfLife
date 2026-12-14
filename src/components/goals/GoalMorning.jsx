@@ -3,6 +3,7 @@ import { Check, Flag, Repeat, Star, X } from 'lucide-react';
 import { getFocusGoals, getGoalActivity, getGoalProgress, getNextStep, goalsToAskAbout, progressText, setGoalCheckin, winTextForGoal } from '../../utils/goalUtils';
 import { shiftDateKey } from '../../utils/scoreUtils';
 import { Block } from '../dailyLog/Blocks';
+import GoalWeekCheck from './GoalWeekCheck';
 import GoalIdeas from './GoalIdeas';
 import './GoalMorning.css';
 
@@ -43,7 +44,7 @@ export function YesterdayGoals({ goals, setGoals, goalData, todayKey }) {
 }
 
 /** With no open goal: what could be one. Otherwise up to three goals, each with where it stands and one tap to make its next step today's win. */
-export function MorningGoals({ goals, goalData, ideas, winGoalId, onPick, now }) {
+export function MorningGoals({ goals, goalData, ideas, weekApi, winGoalId, onPick, now }) {
   const focus = getFocusGoals(goals);
   if (!focus.length) {
     return ideas?.ideas.length ? (
@@ -54,6 +55,11 @@ export function MorningGoals({ goals, goalData, ideas, winGoalId, onPick, now })
   }
   return (
     <Block Icon={Flag} title="Your goals" hint="Which one moves today?" area="mgoals">
+      {now.getDay() === 1 && (
+        <GoalWeekCheck goals={goals} goalData={goalData} now={now} api={weekApi}>
+          {(list) => <div className="gw-inset"><h4 className="gw-inset-title">New week: keep, change or drop?</h4>{list}</div>}
+        </GoalWeekCheck>
+      )}
       <ul className="gm-goals">
         {focus.map((g) => {
           const progress = progressText(g, getGoalProgress(g, getGoalActivity(g, goalData, now)), now);

@@ -63,7 +63,7 @@ const ThisWeekCard = ({ plan }) => (
 const WeeklyReviewPage = ({
   weeklyReviews = {}, setWeeklyReviews, todayKey, xpLog = [], xpSeries = [], pomodoroSessions = [], habits = [], todos = [], logs = {},
   goals = [], healthLog = {}, calendarEvents = [], noPhoneBlocks = [], calendarDayEvents = {}, commitmentArchive = [], logReviews = {},
-  setGoals, setTodos, onLogActivity, onRecalibrate, onDraft, onNavigate,
+  setTodos, goalWeek, onDraft,
 }) => {
   const reviewKey = getReviewWeek(todayKey);
   const [viewKey, setViewKey] = useState(null);
@@ -126,10 +126,9 @@ const WeeklyReviewPage = ({
                 data={data}
                 logReviews={logReviews}
                 calendarDayEvents={calendarDayEvents}
-                goalProps={{ goals, setGoals, todos, setTodos, habits, pomodoroSessions, calendarEvents, onLogActivity, onRecalibrate }}
+                goalWeek={goalWeek}
                 onDraft={onDraft}
                 onLock={lock}
-                onNavigate={onNavigate}
               />
             </>
           )}

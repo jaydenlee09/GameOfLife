@@ -961,6 +961,9 @@ function App() {
     setHabits((prev) => prev.map((h) => (habitIds.has(h.id) && h.goalId == null ? { ...h, goalId: goal.id } : h)));
     setDroppedGoal(null);
   };
+  // The weekly Keep / Change / Drop check, wherever it shows (GoalWeekCheck.jsx).
+  const updateGoal = useCallback((id, fn) => setGoals((prev) => prev.map((g) => (g.id === id ? fn(g) : g))), []);
+
   const clearDroppedGoal = useCallback(() => setDroppedGoal(null), []);
 
   const closeWhatsNext = useCallback(() => setFinishedGoal(null), []);
@@ -1107,6 +1110,15 @@ function App() {
     }, 1500);
     return () => clearTimeout(timer);
   }, [syncSettled, calendarEvents, sortBlockCategories]);
+
+  const goalWeek = {
+    saveGoal,
+    updateGoal,
+    dropGoal,
+    addTask: (task) => setTodos((prev) => [...prev, task]),
+    recalibrate: hasAssistantApiKey() ? assistant.recalibrateGoals : null,
+    tagProps: goalIdeas.tagProps,
+  };
 
   // Goal ideas from the journal: one background call a week, and again when a goal is
   // finished, while there's room for another goal. A failed call waits an hour.
@@ -1367,6 +1379,7 @@ function App() {
             morningAi={morningAi}
             onSaveMorning={saveMorning}
             goalIdeas={goalIdeas}
+            goalWeek={goalWeek}
             onAskAssistant={askAssistant}
             onNavigate={handleNavigate}
           />
@@ -1432,6 +1445,7 @@ function App() {
             onSaveGoal={saveGoal}
             onDropGoal={dropGoal}
             goalIdeas={goalIdeas}
+            goalWeek={goalWeek}
           />
         );
       case 'review':
@@ -1444,7 +1458,6 @@ function App() {
             calendarDayEvents={calendarDayEvents}
             logReviews={logReviews}
             onDraft={assistant.draftWeek}
-            onNavigate={handleNavigate}
             xpLog={xpLog}
             xpSeries={xpSeries}
             pomodoroSessions={pomodoroSessions}
@@ -1455,10 +1468,8 @@ function App() {
             healthLog={healthLog}
             calendarEvents={calendarEvents}
             noPhoneBlocks={noPhoneBlocks}
-            setGoals={setGoals}
             setTodos={setTodos}
-            onLogActivity={logActivity}
-            onRecalibrate={assistant.recalibrateGoals}
+            goalWeek={goalWeek}
           />
         );
       case 'shop':
