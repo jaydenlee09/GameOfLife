@@ -1,5 +1,14 @@
 # Todo
 
+## Done, pushed (2026-12-13): Block editor date not saving
+
+- [x] Save now keeps the date; a blank date can't be saved. Repeating blocks show "Starts" (the series' first day), with a note when
+      a later start hides past days. A single weekly day follows the new date.
+- [x] "This time block only" saves a one-off (was a second series); "This & future" splits the series (`splitSeries`), was editing
+      all; "All blocks" keeps the block tasks' tick history (was wiped).
+- Verified in the real editor: one-off, blank, this, forward, all, weekly; lint = HEAD; build.
+- Noticed, not touched: the No Phone editor has the same "this only" / "this & future" bugs (it has no date field).
+
 ## Done, pushed (2026-12-13): connector event edits, block status, habit/journal tools, linked tasks
 
 Decisions (user, Q&A): journal text goes in the Daily Log's Notes, and Notes fill the log from 2026-12-13 on (app too, past
@@ -17,7 +26,6 @@ Reuse, not rebuild: status = the check-in `outcome(s)` (no answer = pending, par
 - Phone: Day view buttons enlarged to 32x26; Week view shows only Done + Skip (the old row was cut off to Duplicate + Delete).
 - Also fixed: Claude's update_task failed when adding tags to an untagged task (undefined sent to Firestore).
 - Not verified: the live Vercel function, real Firestore, Claude.ai calling the new tools, the focus-session prompt in the UI.
-- Noticed, not touched: changing Date in the block editor isn't saved.
 
 ## Done, pushed a9f7480 (2026-12-13): Block notes on the Calendar and in the heads-up push
 

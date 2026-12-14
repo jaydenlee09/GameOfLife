@@ -6,7 +6,7 @@ import {
   toDateKey, buildDayEventTargetMs, fmtRemaining,
   normalizeEvent, expandEventsForDates, expandNoPhoneForDates, isInstanceCompleted,
   cloneSubEvents, cloneBonusTasks, normalizeBonusTask, isBonusTaskCompleted,
-  linkedTaskIds, linkedBlockTask, unlinkPlanTask, SKIP_REASONS,
+  linkedTaskIds, linkedBlockTask, unlinkPlanTask, splitSeries, SKIP_REASONS,
   getBlockStatus, getBlockOutcome, PLAN_KEPT_START, blockRange, blockStartMs, blockNoteLine,
   blockKind, BLOCK_KIND_COLORS, BLOCK_KIND_LABELS,
 } from '../utils/calendarUtils';
@@ -286,6 +286,7 @@ export default function CalendarPage({
   const [form, setForm] = useState(defaultForm());
   const [editingId, setEditingId] = useState(null);
   const [editingDate, setEditingDate] = useState(null); // which day's instance of it (a repeating block has one status per day)
+  const [editingForward, setEditingForward] = useState(false); // "This & future blocks": saving splits the series at editingDate
   const [editScope, setEditScope] = useState(null);
   const [deleteScope, setDeleteScope] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => readFlag(SIDEBAR_OPEN_KEY, true));
@@ -411,10 +412,27 @@ export default function CalendarPage({
     setModal('create');
   };
 
+  // A block as the editor's form. For a repeating block `date` is the day the series starts.
+  const formFromEvent = (ev) => {
+    const e = normalizeEvent(ev);
+    return {
+      title: e.title, date: e.date, startHour: e.startHour, startMin: e.startMin, endHour: e.endHour, endMin: e.endMin,
+      xpAmount: e.xpAmount, recurrence: e.recurrence, recurrenceDays: e.recurrenceDays.length ? e.recurrenceDays : [weekdayOfDateKey(e.date)],
+      notes: e.notes || '', subEvents: cloneSubEvents(e.subEvents), bonusTasks: cloneBonusTasks(e.bonusTasks),
+      planTaskId: ev.plan?.taskId ?? null, ...categoryFormFields(e),
+    };
+  };
+
+  // Weekly on just the old date's weekday means "that day", so it follows a new date.
+  const setFormDate = (date) => setForm((f) => {
+    const days = f.recurrenceDays || [];
+    const follows = date && f.date && days.length === 1 && days[0] === weekdayOfDateKey(f.date);
+    return { ...f, date, ...(follows ? { recurrenceDays: [weekdayOfDateKey(date)] } : {}) };
+  });
+
   const openEdit = (ev) => {
     if (ev.recurrence !== 'none' && ev._isVirtual) { setEditScope({ show: true, ev }); return; }
-    const normalizedEvent = normalizeEvent(ev);
-    setForm({ title: normalizedEvent.title, date: normalizedEvent.date, startHour: normalizedEvent.startHour, startMin: normalizedEvent.startMin, endHour: normalizedEvent.endHour, endMin: normalizedEvent.endMin, xpAmount: normalizedEvent.xpAmount, recurrence: normalizedEvent.recurrence, recurrenceDays: normalizedEvent.recurrenceDays.length ? normalizedEvent.recurrenceDays : [weekdayOfDateKey(normalizedEvent.date)], notes: normalizedEvent.notes || '', subEvents: cloneSubEvents(normalizedEvent.subEvents), bonusTasks: cloneBonusTasks(normalizedEvent.bonusTasks), planTaskId: ev.plan?.taskId ?? null, ...categoryFormFields(normalizedEvent) });
+    setForm(formFromEvent(ev));
     setEditingId(ev.id);
     setEditingDate(ev._instanceDate || ev.date);
     setNewBonusTask(defaultBonusTaskForm());
@@ -447,7 +465,7 @@ export default function CalendarPage({
     setDayEventForm({ title: '', time: '', color: '#38bdf8' });
   };
 
-  const closeModal = () => { setModal(null); setEditingId(null); setEditingDate(null); setEditScope(null); setDeleteScope(null); setNewSubEvent(''); setNewBonusTask(defaultBonusTaskForm()); };
+  const closeModal = () => { setModal(null); setEditingId(null); setEditingDate(null); setEditingForward(false); setEditScope(null); setDeleteScope(null); setNewSubEvent(''); setNewBonusTask(defaultBonusTaskForm()); };
 
   const saveDayEvent = () => {
     const dateKey = dayEventModal?.dateKey;
@@ -491,49 +509,47 @@ export default function CalendarPage({
     notes: form.notes||'', subEvents: cloneSubEvents(form.subEvents||[]), bonusTasks: cloneBonusTasks(form.bonusTasks||[]), completed: false, completedDates: [],
   }, form);
 
-  const isFormValid = () => form.title.trim() && (form.endHour*60+form.endMin) > (form.startHour*60+form.startMin);
+  const isFormValid = () => form.title.trim() && form.date && (form.endHour*60+form.endMin) > (form.startHour*60+form.startMin);
 
   const saveEvent = () => { if (!isFormValid()) return; setCalendarEvents(prev=>[...prev, buildEventFromForm()]); closeModal(); };
 
-  const updateEvent = (scope='all') => {
+  const updateEvent = () => {
     if (!isFormValid()) return;
-    if (scope === 'all') {
-      setCalendarEvents(prev=>prev.map(ev=>ev.id!==editingId?ev:applyCategoryForm({
-        ...ev, title:form.title.trim(), startHour:form.startHour, startMin:form.startMin,
-        endHour:form.endHour, endMin:form.endMin, xpAmount:Number(form.xpAmount)||20,
-        recurrence:form.recurrence, recurrenceDays:form.recurrenceDays||[], notes:form.notes||'', subEvents:cloneSubEvents(form.subEvents||[]), bonusTasks:cloneBonusTasks(form.bonusTasks||[]),
-        ...(ev.plan?.taskId != null && form.planTaskId == null ? { plan: unlinkPlanTask(ev.plan) } : {}),
-      }, form)));
-    } else {
-      setCalendarEvents(prev=>[
-        ...prev.map(ev=>ev.id!==editingId?ev:{...ev,_exceptDates:[...(ev._exceptDates||[]),form.date]}),
-        {...buildEventFromForm(), id:Date.now()},
-      ]);
-    }
+    const applyForm = (ev) => applyCategoryForm({
+      ...ev, title:form.title.trim(), date:form.date, startHour:form.startHour, startMin:form.startMin,
+      endHour:form.endHour, endMin:form.endMin, xpAmount:Number(form.xpAmount)||20,
+      recurrence:form.recurrence, recurrenceDays:form.recurrenceDays||[], notes:form.notes||'', subEvents:cloneSubEvents(form.subEvents||[]), bonusTasks:cloneBonusTasks(form.bonusTasks||[]),
+      ...(ev.plan?.taskId != null && form.planTaskId == null ? { plan: unlinkPlanTask(ev.plan) } : {}),
+    }, form);
+    const newId = Date.now();
+    setCalendarEvents(prev=>prev.flatMap(ev=>{
+      if (ev.id !== editingId) return [ev];
+      return editingForward ? splitSeries(ev, editingDate, applyForm(ev), newId) : [applyForm(ev)];
+    }));
     closeModal();
   };
 
   const handleEditScopeSelect = (scope) => {
     const ev = editScope.ev;
-    const normalizedEvent = normalizeEvent(ev);
-    const instanceBonusTasks = normalizedEvent.bonusTasks.map((task, index) => {
-      const normalizedTask = normalizeBonusTask(task, index);
-      return ev.recurrence !== 'none' && ev._isVirtual
-        ? { ...normalizedTask, completed: isBonusTaskCompleted(normalizedTask, ev), completedDates: [] }
-        : normalizedTask;
-    });
-    setForm({ title:normalizedEvent.title, date:ev._instanceDate, startHour:normalizedEvent.startHour, startMin:normalizedEvent.startMin, endHour:normalizedEvent.endHour, endMin:normalizedEvent.endMin, xpAmount:normalizedEvent.xpAmount, recurrence:normalizedEvent.recurrence, recurrenceDays: normalizedEvent.recurrenceDays.length ? normalizedEvent.recurrenceDays : [weekdayOfDateKey(normalizedEvent.date)], notes:normalizedEvent.notes||'', subEvents:cloneSubEvents(normalizedEvent.subEvents), bonusTasks:instanceBonusTasks, planTaskId:ev.plan?.taskId ?? null, ...categoryFormFields(normalizedEvent) });
+    const { date: seriesStart } = normalizeEvent(ev);
     setEditingId(ev.id);
     setEditingDate(ev._instanceDate);
     setEditScope(null);
     setNewBonusTask(defaultBonusTaskForm());
     if (scope === 'this') {
       const newId = Date.now();
+      const detached = buildDetachedInstanceEvent(ev, { id: newId });
       setCalendarEvents(prev=>[
         ...prev.map(e=>e.id===ev.id?{...e,_exceptDates:[...(e._exceptDates||[]),ev._instanceDate]}:e),
-        buildDetachedInstanceEvent(ev, { id: newId }),
+        detached,
       ]);
+      setForm(formFromEvent(detached));
       setTimeout(()=>setEditingId(newId),0);
+    } else {
+      const forward = scope === 'this-forward' && ev._instanceDate > seriesStart;
+      const base = formFromEvent(ev);
+      setForm(forward ? { ...base, date: ev._instanceDate } : base);
+      setEditingForward(forward);
     }
     setModal('edit');
   };
@@ -1140,6 +1156,10 @@ export default function CalendarPage({
   const columnedByDate = {};
   for (const dk of activeDateKeys) columnedByDate[dk] = buildColumns(byDate[dk]);
   const editingEvent = modal === 'edit' ? calendarEvents.find((ev) => ev.id === editingId) : null;
+  // Starting a series later takes its earlier days off the Calendar, so the editor says so.
+  const editedSeriesStart = editingForward ? editingDate : editingEvent?.date;
+  const startHidesDays = Boolean(form.date && editedSeriesStart && editingEvent.recurrence && editingEvent.recurrence !== 'none'
+    && form.date > editedSeriesStart && editedSeriesStart < todayKey);
   const editingInstance = editingEvent ? findBlockInstance([editingEvent], editingId, editingDate) : null;
 
   // ─── Expand no-phone blocks (full-width bands, never column-packed) ───────────
@@ -2046,8 +2066,9 @@ export default function CalendarPage({
                 );
               })()}
               <div className="cal-field">
-                <label className="cal-label">Date</label>
-                <input className="cal-input" type="date" value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))} />
+                <label className="cal-label">{form.recurrence === 'none' ? 'Date' : 'Starts'}</label>
+                <input className="cal-input" type="date" value={form.date} onChange={e=>setFormDate(e.target.value)} />
+                {startHidesDays && <p className="cal-date-note">Days before this will no longer show on the Calendar.</p>}
               </div>
               <div className="cal-field-row">
                 <div className="cal-field">
@@ -2163,7 +2184,7 @@ export default function CalendarPage({
             {!isFormValid()&&form.title&&<p className="cal-modal-err">End time must be after start time.</p>}
             <div className="cal-modal-footer">
               <button className="cal-btn cal-btn--ghost" onClick={closeModal}>Cancel</button>
-              <button className="cal-btn cal-btn--primary" disabled={!isFormValid()} onClick={modal==='create'?saveEvent:()=>updateEvent('all')}>
+              <button className="cal-btn cal-btn--primary" disabled={!isFormValid()} onClick={modal==='create'?saveEvent:updateEvent}>
                 {modal==='create'?'Add Time Block':'Save Changes'}
               </button>
             </div>

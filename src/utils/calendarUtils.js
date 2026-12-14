@@ -148,6 +148,26 @@ export const expandEventsForDates = (storedEvents, dateKeys) => {
   });
 };
 
+/**
+ * Splits a repeating block in two for a "this & future" edit: the stored series stops
+ * before `fromDate`, and `edited` (the same block with the changes) carries on as its own
+ * series under `newId`. Each half keeps only its own days' ticks and check-ins, so past
+ * days stay exactly as they were.
+ */
+export const splitSeries = (ev, fromDate, edited, newId) => {
+  const cutoff = edited.date < fromDate ? edited.date : fromDate;
+  const keepDays = (block, keep) => ({
+    ...block,
+    completedDates: (block.completedDates || []).filter(keep),
+    ...(block.outcomes ? { outcomes: Object.fromEntries(Object.entries(block.outcomes).filter(([day]) => keep(day))) } : {}),
+    bonusTasks: (block.bonusTasks || []).map((task) => ({ ...task, completedDates: (task.completedDates || []).filter(keep) })),
+  });
+  return [
+    { ...keepDays(ev, (day) => day < cutoff), _forwardDeleteFrom: cutoff },
+    { ...keepDays(edited, (day) => day >= cutoff), id: newId },
+  ];
+};
+
 export const isInstanceCompleted = (ev) => {
   if (ev.recurrence === 'none' || !ev.recurrence) return ev.completed;
   return ev.completedDates?.includes(ev._instanceDate);

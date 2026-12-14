@@ -886,6 +886,7 @@
 .cal-status-btn--pending { border-color: var(--separator-strong); background: var(--bg-elevated-3); color: var(--text-primary); }
 .cal-status-btn--done { border-color: var(--success); background: var(--success-wash); color: var(--success); }
 .cal-status-btn--partly, .cal-status-btn--skipped { border-color: var(--warning); background: var(--warning-wash); color: var(--warning); }
+.cal-date-note { margin: 6px 0 0; font-size: 0.72rem; color: var(--warning); }
 .cal-status-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 0.72rem; color: var(--text-tertiary); }
 .cal-status-reason { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--separator); background: var(--bg-elevated-2); color: var(--text-secondary); font: inherit; cursor: pointer; }
 .cal-status-reason--on { border-color: var(--warning); color: var(--warning); background: var(--warning-wash); }
