@@ -235,6 +235,9 @@ export const getActiveNoPhone = (noPhoneBlocks, now) => {
     .sort((a, b) => blockEndMs(b) - blockEndMs(a))[0] || null;
 };
 
+/** First non-empty line of a block's note ('' when it has none), for one-line previews. */
+export const blockNoteLine = (ev) => (ev.notes || '').split('\n').map((line) => line.trim()).find(Boolean) || '';
+
 /**
  * Each task's block on `dateKeys`: task id → the block instance (the earliest one).
  * A task is in a block when the block was made from it (`plan.taskId`) or it was

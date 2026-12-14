@@ -6,7 +6,7 @@ import {
   toDateKey, buildDayEventTargetMs, fmtRemaining,
   normalizeEvent, expandEventsForDates, expandNoPhoneForDates, isInstanceCompleted,
   cloneSubEvents, cloneBonusTasks, normalizeBonusTask,
-  getBlockStatus, getBlockOutcome, PLAN_KEPT_START, blockRange, blockStartMs,
+  getBlockStatus, getBlockOutcome, PLAN_KEPT_START, blockRange, blockStartMs, blockNoteLine,
   blockKind, BLOCK_KIND_COLORS, BLOCK_KIND_LABELS,
 } from '../utils/calendarUtils';
 import {
@@ -141,6 +141,7 @@ const isBonusTaskCompleted = (task, ev) => {
 // Pixel heights of a block's parts (keep in sync with .cal-event-* in CalendarPage.css).
 const BLOCK_ROWS = {
   head: 17,     // .cal-event-inner padding + title line
+  note: 14,     // .cal-event-note
   time: 16,
   checkIn: 21,
   task: { first: 4, row: 19, gap: 3 },  // .cal-event-bonus-list margin-top / row / gap
@@ -149,8 +150,8 @@ const BLOCK_ROWS = {
 // How many tasks and steps fit under a block's title. Tasks get the room first
 // (they're what you tick off); steps take what's left. The rest shows on the
 // title's task badge and in the hover card, never as a half-clipped row.
-const fitBlockRows = (height, { time, checkIn, tasks, steps }) => {
-  let room = height - BLOCK_ROWS.head - (time ? BLOCK_ROWS.time : 0) - (checkIn ? BLOCK_ROWS.checkIn : 0);
+const fitBlockRows = (height, { note, time, checkIn, tasks, steps }) => {
+  let room = height - BLOCK_ROWS.head - (note ? BLOCK_ROWS.note : 0) - (time ? BLOCK_ROWS.time : 0) - (checkIn ? BLOCK_ROWS.checkIn : 0);
   const take = (count, { first, row, gap }) => {
     const n = Math.max(0, Math.min(count, Math.floor((room - first + gap) / (row + gap))));
     if (n) room -= first + n * row + (n - 1) * gap;
@@ -1291,11 +1292,17 @@ export default function CalendarPage({
                   const status=rawStatus==='missed' && ev._instanceDate<PLAN_KEPT_START ? 'past' : rawStatus;
                   const dispStartH=Math.floor(startMin/60), dispStartM=startMin%60;
                   const dispEndH=Math.floor(endMin/60), dispEndM=endMin%60;
-                  const showTime=height>30, showCheckIn=status==='missed'&&height>=48;
+                  const showCheckIn=status==='missed'&&height>=48;
+                  // The note sits right under the title. On a block too short for both, the
+                  // time gives way: the block's place on the grid already shows it.
+                  const noteLine=blockNoteLine(ev), showNote=Boolean(noteLine)&&height>30;
+                  const showTime=showNote
+                    ? height>=BLOCK_ROWS.head+BLOCK_ROWS.note+BLOCK_ROWS.time+(showCheckIn?BLOCK_ROWS.checkIn:0)
+                    : height>30;
                   const blockTasks=(ev.bonusTasks||[]).map((task,taskIndex)=>normalizeBonusTask(task,taskIndex));
                   const tasksDone=blockTasks.filter(task=>isTaskInBlockDone(task,ev)).length;
                   const subEvents=ev.subEvents||[];
-                  const {shownTasks,shownSteps}=fitBlockRows(height,{time:showTime,checkIn:showCheckIn,tasks:blockTasks.length,steps:subEvents.length});
+                  const {shownTasks,shownSteps}=fitBlockRows(height,{note:showNote,time:showTime,checkIn:showCheckIn,tasks:blockTasks.length,steps:subEvents.length});
                   const blockKey=`${ev.id}-${ev._instanceDate}`;
                   return (
                     <div
@@ -1332,6 +1339,7 @@ export default function CalendarPage({
                           )}
                           <span className="cal-event-title-text">{ev.title}</span>
                         </div>
+                        {showNote&&<div className="cal-event-note">{noteLine}</div>}
                         {showTime&&<div className="cal-event-time">{fmtTime(dispStartH,dispStartM)} – {fmtTime(dispEndH,dispEndM)}</div>}
                         {showCheckIn&&(
                           <button type="button" className="cal-event-checkin" onClick={(e)=>openCheckIn(ev,e)} onMouseDown={(e)=>e.stopPropagation()}>Check in</button>
@@ -1654,8 +1662,8 @@ export default function CalendarPage({
 
   // ─── Time-Block Hover Detail Card ────────────────────────────────────────────
   // Everything a block is too short to show: full title, exact times, duration,
-  // sub-events, tasks and — the one field the grid never renders
-  // anywhere else — the event's notes.
+  // sub-events, tasks and the event's full notes (the block itself shows only
+  // their first line).
   const renderEventHoverCard = () => {
     if (!hoverCardVisible) return null;
     const ev = hoverCard.ev;

@@ -43,6 +43,14 @@ const IFTHEN_WINDOW_MINUTES = 60;
 // later than this skips it (the Calendar and Home still ask).
 const CHECKIN_WINDOW_MINUTES = 60;
 
+// A block's note is its notification text. Phones show a few lines; the cap keeps a
+// very long note inside FCM's 4 KB message limit.
+const NOTE_BODY_MAX = 500;
+const noteBody = (ev) => {
+  const note = (ev.notes || '').trim();
+  return note.length > NOTE_BODY_MAX ? `${note.slice(0, NOTE_BODY_MAX - 1).trimEnd()}…` : note;
+};
+
 const pad = (n) => String(n).padStart(2, '0');
 const dateKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const toMinutes = (hhmm) => {
@@ -210,7 +218,7 @@ export const decidePushes = (now, rawSettings, state, pushState = {}) => {
       const range = `${fmt(ev.startHour, ev.startMin)}–${fmt(ev.endHour, ev.endMin)}`;
       const when = until > 0 ? `in ${until} min` : 'starting now';
       pushes.push(kind === 'block'
-        ? { id, type: 'blocks', title: `${ev.title} ${when}`, body: `Time block ${range}. ${until > 0 ? "Wrap up what you're doing." : 'Switch over now.'}`, page: 'calendar' }
+        ? { id, type: 'blocks', title: `${ev.title} ${when}`, body: noteBody(ev) || `Time block ${range}. ${until > 0 ? "Wrap up what you're doing." : 'Switch over now.'}`, page: 'calendar' }
         : { id, type: 'blocks', title: `No Phone block ${when}`, body: `${range}. Put the phone away${until > 0 ? ' before it starts' : ' now'}.`, page: 'calendar' });
     });
     upcoming(state.calendarEvents, 'block');
