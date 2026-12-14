@@ -553,207 +553,9 @@ var addActivityEvent = (xpLog, event) => [event, ...xpLog || []].slice(0, ACTIVI
 
 // src/utils/goalUtils.js
 init_define_import_meta_env();
-var QUIET_GOAL_DAYS = 5;
-var DAY_MS = 864e5;
-var pad2 = (n) => String(n).padStart(2, "0");
-var goalDateKey = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-var parseKey = (key) => {
-  const [y, m, d] = String(key || "").split("-").map(Number);
-  return y && m && d ? new Date(y, m - 1, d) : null;
-};
-var shiftKey = (key, days) => {
-  const d = parseKey(key);
-  d.setDate(d.getDate() + days);
-  return goalDateKey(d);
-};
-var daysBetweenKeys2 = (a, b) => Math.round((parseKey(b) - parseKey(a)) / DAY_MS);
-var periodEndKey = (period, periodKey) => {
-  if (period === "weekly") {
-    const start = parseKey(periodKey);
-    return start ? shiftKey(periodKey, 6) : null;
-  }
-  if (period === "monthly") {
-    const [y, m] = String(periodKey || "").split("-").map(Number);
-    return y && m ? goalDateKey(new Date(y, m, 0)) : null;
-  }
-  if (period === "yearly") {
-    const y = Number(periodKey);
-    return y ? `${y}-12-31` : null;
-  }
-  return null;
-};
-var normalizeGoal = (goal) => {
-  const out = {
-    milestones: [],
-    obstacle: "",
-    ifThenPlan: "",
-    pinned: false,
-    targetValue: null,
-    currentValue: 0,
-    unit: "",
-    completedAt: null,
-    checkins: {},
-    ...goal
-  };
-  if (!("deadline" in out)) out.deadline = periodEndKey(out.period, out.periodKey);
-  return out;
-};
-var daysLeft = (goal, now) => goal?.deadline ? daysBetweenKeys2(goalDateKey(now), goal.deadline) : null;
-var isGoalOverdue = (goal, now) => !goal?.completed && goal?.deadline != null && daysLeft(goal, now) < 0;
-var getGoalProgress = (goal) => {
-  const milestones = goal.milestones || [];
-  if (milestones.length > 0) {
-    const done = milestones.filter((m) => m.completed).length;
-    return { ratio: done / milestones.length, done, total: milestones.length, kind: "milestones" };
-  }
-  if (goal.targetValue != null && goal.targetValue > 0) {
-    const done = Math.min(goal.currentValue || 0, goal.targetValue);
-    return { ratio: done / goal.targetValue, done, total: goal.targetValue, kind: "numeric" };
-  }
-  return { ratio: goal.completed ? 1 : 0, done: goal.completed ? 1 : 0, total: 1, kind: "binary" };
-};
-var sameId = (a, b) => a != null && b != null && String(a) === String(b);
-var getGoalEvents = (goal, { todos = [], habits = [], pomodoroSessions = [], calendarEvents = [] } = {}) => {
-  const events = [];
-  const taskIds = new Set(todos.filter((t) => sameId(t.goalId, goal.id)).map((t) => String(t.id)));
-  const keyOfMs = (ms) => goalDateKey(new Date(ms));
-  todos.forEach((t) => {
-    if (taskIds.has(String(t.id)) && t.completed && t.completedAt) {
-      events.push({ date: keyOfMs(t.completedAt), at: t.completedAt, kind: "task", label: t.text });
-    }
-  });
-  habits.forEach((h) => {
-    if (!sameId(h.goalId, goal.id)) return;
-    Object.entries(h.history || {}).forEach(([date, on]) => {
-      if (on) events.push({ date, at: parseKey(date)?.getTime() + 12 * 36e5, kind: "habit", label: h.name || h.text });
-    });
-  });
-  pomodoroSessions.forEach((s) => {
-    if (!s.completed) return;
-    if (!sameId(s.goalId, goal.id) && !(s.taskId != null && taskIds.has(String(s.taskId)))) return;
-    events.push({
-      date: s.date,
-      at: s.completedAt || parseKey(s.date)?.getTime(),
-      kind: "focus",
-      label: s.intent || "Focus session",
-      minutes: Math.floor((s.durationSecs || 0) / 60)
-    });
-  });
-  calendarEvents.forEach((ev) => {
-    const linked = sameId(ev.plan?.goalId, goal.id) || ev.plan?.taskId != null && taskIds.has(String(ev.plan.taskId));
-    if (!linked) return;
-    const outcomes = !ev.recurrence || ev.recurrence === "none" ? ev.outcome ? { [ev.date]: ev.outcome } : ev.completed ? { [ev.date]: { status: "done" } } : {} : ev.outcomes || {};
-    Object.entries(outcomes).forEach(([date, o]) => {
-      if (o?.status === "done" || o?.status === "partly") {
-        events.push({ date, at: o.at || parseKey(date)?.getTime(), kind: "block", label: ev.title });
-      }
-    });
-  });
-  (goal.milestones || []).forEach((m) => {
-    if (m.completed && m.completedAt) events.push({ date: keyOfMs(m.completedAt), at: m.completedAt, kind: "milestone", label: m.text });
-  });
-  Object.entries(goal.checkins || {}).forEach(([date, c]) => {
-    if (c) events.push({ date, at: typeof c === "number" ? c : parseKey(date)?.getTime(), kind: "checkin", label: "Moved it forward" });
-  });
-  return events.filter((e) => e.date).sort((a, b) => (b.at || 0) - (a.at || 0));
-};
-var getGoalActivity = (goal, data, now) => {
-  const events = getGoalEvents(goal, data);
-  const today = goalDateKey(now);
-  const weekStart = shiftKey(today, -6);
-  const strip = Array.from({ length: 7 }, (_, i) => {
-    const date = shiftKey(today, i - 6);
-    const dayEvents = events.filter((e) => e.date === date);
-    return { date, count: dayEvents.length, minutes: dayEvents.reduce((s, e) => s + (e.minutes || 0), 0) };
-  });
-  const week = events.filter((e) => e.date >= weekStart && e.date <= today);
-  const lastDate = events.reduce((max, e) => e.date <= today && e.date > max ? e.date : max, "");
-  const sinceKey = lastDate || (goal.createdAt ? goalDateKey(new Date(goal.createdAt)) : today);
-  return {
-    events,
-    strip,
-    weekCount: week.length,
-    weekMinutes: week.reduce((s, e) => s + (e.minutes || 0), 0),
-    lastMovedDate: lastDate || null,
-    daysQuiet: Math.max(0, daysBetweenKeys2(sinceKey, today)),
-    movedToday: events.some((e) => e.date === today),
-    autoMovedToday: events.some((e) => e.date === today && e.kind !== "checkin")
-  };
-};
-var PACE_SLACK = 0.15;
-var getGoalPace = (goal, now) => {
-  if (goal.completed || !goal.deadline || !goal.createdAt) return null;
-  const progress = getGoalProgress(goal);
-  if (progress.kind === "binary") return null;
-  const start = new Date(goal.createdAt);
-  start.setHours(0, 0, 0, 0);
-  const end = parseKey(goal.deadline);
-  end.setDate(end.getDate() + 1);
-  const total = end - start;
-  if (total <= 0) return null;
-  const expected = Math.min(1, Math.max(0, (now - start) / total));
-  const ratio = progress.ratio;
-  if (expected < PACE_SLACK) return { status: "early", expected, progress: ratio };
-  const diff = ratio - expected;
-  return { status: diff < -PACE_SLACK ? "behind" : diff > PACE_SLACK ? "ahead" : "on-pace", expected, progress: ratio };
-};
-var getGoalStatus = (goal, activity, now) => {
-  if (goal.completed) return "done";
-  if (isGoalOverdue(goal, now)) return "overdue";
-  if (activity.daysQuiet >= QUIET_GOAL_DAYS) return "quiet";
-  if (getGoalPace(goal, now)?.status === "behind") return "behind";
-  return "on-track";
-};
-var paceLabel = (pace) => {
-  if (!pace || pace.status === "early") return null;
-  const word = { behind: "Behind pace", "on-pace": "On pace", ahead: "Ahead of pace" }[pace.status];
-  return `${word} (${Math.round(pace.progress * 100)}% done, ${Math.round(pace.expected * 100)}% of the time gone)`;
-};
-var makeGoal = ({ title, deadline = null, pinned = false, now = Date.now() }) => normalizeGoal({
-  id: `goal_${now}`,
-  title: String(title || "").trim(),
-  deadline,
-  pinned,
-  notes: "",
-  completed: false,
-  createdAt: now,
-  updatedAt: now
-});
 
-// src/utils/achievementsMeta.js
+// src/utils/taskTags.js
 init_define_import_meta_env();
-var import_lucide_react2 = __toESM(require_lucide_react(), 1);
-var ACHIEVEMENTS = [
-  // Level milestones
-  { id: "level_5", label: "Rookie", desc: "Reach Level 5", Icon: import_lucide_react2.Star, tier: "bronze" },
-  { id: "level_10", label: "Veteran", desc: "Reach Level 10", Icon: import_lucide_react2.Sparkles, tier: "silver" },
-  { id: "level_20", label: "Elite", desc: "Reach Level 20", Icon: import_lucide_react2.Sparkle, tier: "gold" },
-  { id: "level_50", label: "Legendary", desc: "Reach Level 50", Icon: import_lucide_react2.Crown, tier: "platinum" },
-  // Task milestones
-  { id: "tasks_10", label: "Getting Started", desc: "Complete 10 tasks", Icon: import_lucide_react2.CheckSquare, tier: "bronze" },
-  { id: "tasks_50", label: "Task Master", desc: "Complete 50 tasks", Icon: import_lucide_react2.ClipboardList, tier: "silver" },
-  { id: "tasks_100", label: "Century", desc: "Complete 100 tasks", Icon: import_lucide_react2.Award, tier: "gold" },
-  // XP milestones (all-time XP: banked Daily Scores, see xpUtils)
-  { id: "xp_1000", label: "XP Initiate", desc: "Earn 1,000 lifetime XP", Icon: import_lucide_react2.Zap, tier: "bronze" },
-  { id: "xp_5000", label: "XP Adept", desc: "Earn 5,000 lifetime XP", Icon: import_lucide_react2.Zap, tier: "silver" },
-  { id: "xp_10000", label: "XP Master", desc: "Earn 10,000 lifetime XP", Icon: import_lucide_react2.Zap, tier: "gold" },
-  // Focus milestones
-  { id: "focus_5h", label: "Deep Work", desc: "Log 5 hours of focus", Icon: import_lucide_react2.Target, tier: "bronze" },
-  { id: "focus_25h", label: "Flow State", desc: "Log 25 hours of focus", Icon: import_lucide_react2.Flame, tier: "silver" },
-  { id: "focus_100h", label: "Time Warper", desc: "Log 100 hours of focus", Icon: import_lucide_react2.LoaderPinwheel, tier: "gold" },
-  // Habit streaks
-  { id: "habit_streak_7", label: "Creature of Habit", desc: "Achieve a 7-day habit streak", Icon: import_lucide_react2.Flame, tier: "bronze" },
-  { id: "habit_streak_30", label: "Iron Will", desc: "Achieve a 30-day habit streak", Icon: import_lucide_react2.Dumbbell, tier: "gold" },
-  // Commitments
-  { id: "commitments_7", label: "Word is Bond", desc: "Keep 7 commitments in a row", Icon: import_lucide_react2.Handshake, tier: "silver" },
-  // Journal
-  { id: "journal_7", label: "Reflective", desc: "Write 7 journal entries", Icon: import_lucide_react2.PenLine, tier: "bronze" },
-  { id: "journal_30", label: "Chronicler", desc: "Write 30 journal entries", Icon: import_lucide_react2.BookOpen, tier: "silver" },
-  // Goals
-  { id: "goals_5", label: "Goal Getter", desc: "Complete 5 goals", Icon: import_lucide_react2.Target, tier: "bronze" },
-  { id: "goals_20", label: "Goal Crusher", desc: "Complete 20 goals", Icon: import_lucide_react2.Crosshair, tier: "gold" },
-  { id: "milestones_25", label: "Steady Climber", desc: "Complete 25 goal milestones", Icon: import_lucide_react2.TrendingUp, tier: "bronze" }
-];
 
 // src/utils/blockCategories.js
 init_define_import_meta_env();
@@ -1116,7 +918,6 @@ RULES:
 var COLOR_SWATCHES = ["#38bdf8", "#5e5ce6", "#30d158", "#40c8e0", "#ff375f", "#ffd60a", "#bf5af2", "#ff9f0a", "#8e8e93", "#f87171", "#a3e635", "#f472b6"];
 
 // src/utils/taskTags.js
-init_define_import_meta_env();
 var TAG_MAX_LEN = 24;
 var TAGS_PER_TASK = 5;
 var cleanTagName = (name) => String(name ?? "").replace(/^[\s#]+/, "").replace(/\s+/g, " ").trim().slice(0, TAG_MAX_LEN).trim();
@@ -1134,6 +935,10 @@ var tagsOf = (task) => {
     out.push(name);
   }
   return out;
+};
+var hasTag = (task, name) => {
+  const key = tagKey(name);
+  return !!key && tagsOf(task).some((t) => t.toLowerCase() === key);
 };
 var registryOf = (registry) => (Array.isArray(registry) ? registry : []).filter((t) => t && typeof t.name === "string" && cleanTagName(t.name));
 var findEntry = (registry, name) => {
@@ -1192,6 +997,291 @@ var resolveTags = (names, registry, todos) => {
   }
   return out;
 };
+
+// src/utils/goalUtils.js
+var QUIET_GOAL_DAYS = 5;
+var DAY_MS = 864e5;
+var pad2 = (n) => String(n).padStart(2, "0");
+var goalDateKey = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+var parseKey = (key) => {
+  const [y, m, d] = String(key || "").split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : null;
+};
+var shiftKey = (key, days) => {
+  const d = parseKey(key);
+  d.setDate(d.getDate() + days);
+  return goalDateKey(d);
+};
+var daysBetweenKeys2 = (a, b) => Math.round((parseKey(b) - parseKey(a)) / DAY_MS);
+var periodEndKey = (period, periodKey) => {
+  if (period === "weekly") {
+    const start = parseKey(periodKey);
+    return start ? shiftKey(periodKey, 6) : null;
+  }
+  if (period === "monthly") {
+    const [y, m] = String(periodKey || "").split("-").map(Number);
+    return y && m ? goalDateKey(new Date(y, m, 0)) : null;
+  }
+  if (period === "yearly") {
+    const y = Number(periodKey);
+    return y ? `${y}-12-31` : null;
+  }
+  return null;
+};
+var getCurrentGoalPeriodKey = (period, now) => {
+  if (period === "weekly") {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const day = d.getDay();
+    d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day));
+    return goalDateKey(d);
+  }
+  if (period === "monthly") return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
+  if (period === "yearly") return String(now.getFullYear());
+  return null;
+};
+var normalizeGoal = (goal) => {
+  const out = {
+    milestones: [],
+    obstacle: "",
+    ifThenPlan: "",
+    pinned: false,
+    targetValue: null,
+    currentValue: 0,
+    unit: "",
+    completedAt: null,
+    checkins: {},
+    tag: null,
+    weeklyTarget: null,
+    ...goal
+  };
+  if (!("deadline" in out)) out.deadline = periodEndKey(out.period, out.periodKey);
+  return out;
+};
+var daysLeft = (goal, now) => goal?.deadline ? daysBetweenKeys2(goalDateKey(now), goal.deadline) : null;
+var isGoalOverdue = (goal, now) => !goal?.completed && goal?.deadline != null && daysLeft(goal, now) < 0;
+var weekdaysKept = (dates, now) => {
+  const monday = getCurrentGoalPeriodKey("weekly", now);
+  const today = goalDateKey(now);
+  return new Set(dates.filter((d) => d >= monday && d <= today)).size;
+};
+var getGoalProgress = (goal, activity = null) => {
+  if (goal.weeklyTarget > 0) {
+    const done = activity ? activity.weekDaysKept : weekdaysKept(Object.keys(goal.checkins || {}).filter((d) => goal.checkins[d]), /* @__PURE__ */ new Date());
+    return { ratio: Math.min(1, done / goal.weeklyTarget), done, total: goal.weeklyTarget, kind: "weekly" };
+  }
+  const milestones = goal.milestones || [];
+  if (milestones.length > 0) {
+    const done = milestones.filter((m) => m.completed).length;
+    return { ratio: done / milestones.length, done, total: milestones.length, kind: "milestones" };
+  }
+  if (goal.targetValue != null && goal.targetValue > 0) {
+    const done = Math.min(goal.currentValue || 0, goal.targetValue);
+    return { ratio: done / goal.targetValue, done, total: goal.targetValue, kind: "numeric" };
+  }
+  return { ratio: goal.completed ? 1 : 0, done: goal.completed ? 1 : 0, total: 1, kind: "binary" };
+};
+var sameId = (a, b) => a != null && b != null && String(a) === String(b);
+var goalForTag = (goals, tag) => {
+  const key = tagKey(tag);
+  if (!key) return null;
+  return (goals || []).filter((g) => !g.completed && tagKey(g.tag) === key).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0] || null;
+};
+var syncTagGoals = (todos, goals) => {
+  const list = todos || [];
+  const byId = new Map((goals || []).map((g) => [String(g.id), g]));
+  const tagged = [...new Set((goals || []).filter((g) => !g.completed && g.tag).map((g) => goalForTag(goals, g.tag)))];
+  let changed = false;
+  const next = list.map((t) => {
+    const viaTag = t.goalVia === "tag";
+    if (t.goalVia === "manual" || t.goalId != null && !viaTag) return t;
+    const current = viaTag ? byId.get(String(t.goalId)) : null;
+    if (t.completed && current) return t;
+    const goal = tagged.find((g) => hasTag(t, g.tag) && (!t.completed || t.completedAt && goalDateKey(new Date(t.completedAt)) >= goalDateKey(new Date(g.tagSince || g.createdAt || 0))));
+    if (goal ? sameId(t.goalId, goal.id) : t.goalId == null) return t;
+    changed = true;
+    if (goal) return { ...t, goalId: goal.id, goalVia: "tag" };
+    const { goalVia: _via, ...rest } = t;
+    return { ...rest, goalId: null };
+  });
+  return changed ? next : list;
+};
+var setGoalTag = (goal, tag, now = Date.now()) => {
+  const name = cleanTagName(tag) || null;
+  if (tagKey(name) === tagKey(goal.tag)) return goal;
+  return { ...goal, tag: name, tagSince: name ? now : null, updatedAt: now };
+};
+var blockGoalId = (ev) => ev?.goalId ?? ev?.plan?.goalId ?? null;
+var withBlockGoal = (ev, goalId) => {
+  if (sameId(blockGoalId(ev), goalId) || goalId == null && blockGoalId(ev) == null) return ev;
+  const { goalId: _old, ...rest } = ev;
+  const out = goalId == null ? rest : { ...rest, goalId };
+  if (out.plan?.goalId == null) return out;
+  const { goalId: _planned, ...plan } = out.plan;
+  return { ...out, plan: { ...plan, ...plan.kind === "goal" ? { kind: "event" } : {} } };
+};
+var getGoalEvents = (goal, { todos = [], habits = [], pomodoroSessions = [], calendarEvents = [] } = {}) => {
+  const events = [];
+  const taskIds = new Set(todos.filter((t) => sameId(t.goalId, goal.id)).map((t) => String(t.id)));
+  const keyOfMs = (ms) => goalDateKey(new Date(ms));
+  const doneOn = /* @__PURE__ */ new Map();
+  todos.forEach((t) => {
+    if (taskIds.has(String(t.id)) && t.completed && t.completedAt) {
+      doneOn.set(String(t.id), keyOfMs(t.completedAt));
+      events.push({ date: keyOfMs(t.completedAt), at: t.completedAt, kind: "task", label: t.text });
+    }
+  });
+  habits.forEach((h) => {
+    if (!sameId(h.goalId, goal.id)) return;
+    Object.entries(h.history || {}).forEach(([date, on]) => {
+      if (on) events.push({ date, at: parseKey(date)?.getTime() + 12 * 36e5, kind: "habit", label: h.name || h.text });
+    });
+  });
+  pomodoroSessions.forEach((s) => {
+    if (!s.completed) return;
+    if (!sameId(s.goalId, goal.id) && !(s.taskId != null && taskIds.has(String(s.taskId)))) return;
+    events.push({
+      date: s.date,
+      at: s.completedAt || parseKey(s.date)?.getTime(),
+      kind: "focus",
+      label: s.intent || "Focus session",
+      minutes: Math.floor((s.durationSecs || 0) / 60)
+    });
+  });
+  calendarEvents.forEach((ev) => {
+    const blockTasks = linkedTaskIds(ev).map(String).filter((id) => taskIds.has(id));
+    if (!sameId(blockGoalId(ev), goal.id) && !blockTasks.length) return;
+    const outcomes = !ev.recurrence || ev.recurrence === "none" ? ev.outcome ? { [ev.date]: ev.outcome } : ev.completed ? { [ev.date]: { status: "done" } } : {} : ev.outcomes || {};
+    Object.entries(outcomes).forEach(([date, o]) => {
+      if ((o?.status === "done" || o?.status === "partly") && !blockTasks.some((id) => doneOn.get(id) === date)) {
+        events.push({ date, at: o.at || parseKey(date)?.getTime(), kind: "block", label: ev.title });
+      }
+    });
+  });
+  (goal.milestones || []).forEach((m) => {
+    if (m.completed && m.completedAt) events.push({ date: keyOfMs(m.completedAt), at: m.completedAt, kind: "milestone", label: m.text });
+  });
+  Object.entries(goal.checkins || {}).forEach(([date, c]) => {
+    if (c) events.push({ date, at: typeof c === "number" ? c : parseKey(date)?.getTime(), kind: "checkin", label: "Moved it forward" });
+  });
+  return events.filter((e) => e.date).sort((a, b) => (b.at || 0) - (a.at || 0));
+};
+var getGoalActivity = (goal, data, now) => {
+  const events = getGoalEvents(goal, data);
+  const today = goalDateKey(now);
+  const weekStart = shiftKey(today, -6);
+  const strip = Array.from({ length: 7 }, (_, i) => {
+    const date = shiftKey(today, i - 6);
+    const dayEvents = events.filter((e) => e.date === date);
+    return { date, count: dayEvents.length, minutes: dayEvents.reduce((s, e) => s + (e.minutes || 0), 0) };
+  });
+  const week = events.filter((e) => e.date >= weekStart && e.date <= today);
+  const lastDate = events.reduce((max, e) => e.date <= today && e.date > max ? e.date : max, "");
+  const sinceKey = lastDate || (goal.createdAt ? goalDateKey(new Date(goal.createdAt)) : today);
+  return {
+    events,
+    strip,
+    weekCount: week.length,
+    weekDaysKept: weekdaysKept(events.map((e) => e.date), now),
+    weekMinutes: week.reduce((s, e) => s + (e.minutes || 0), 0),
+    lastMovedDate: lastDate || null,
+    daysQuiet: Math.max(0, daysBetweenKeys2(sinceKey, today)),
+    movedToday: events.some((e) => e.date === today),
+    autoMovedToday: events.some((e) => e.date === today && e.kind !== "checkin")
+  };
+};
+var PACE_SLACK = 0.15;
+var getGoalPace = (goal, now) => {
+  if (goal.completed || !goal.deadline || !goal.createdAt || goal.weeklyTarget) return null;
+  const progress = getGoalProgress(goal);
+  if (progress.kind === "binary") return null;
+  const start = new Date(goal.createdAt);
+  start.setHours(0, 0, 0, 0);
+  const end = parseKey(goal.deadline);
+  end.setDate(end.getDate() + 1);
+  const total = end - start;
+  if (total <= 0) return null;
+  const expected = Math.min(1, Math.max(0, (now - start) / total));
+  const ratio = progress.ratio;
+  if (expected < PACE_SLACK) return { status: "early", expected, progress: ratio };
+  const diff = ratio - expected;
+  return { status: diff < -PACE_SLACK ? "behind" : diff > PACE_SLACK ? "ahead" : "on-pace", expected, progress: ratio };
+};
+var quietAfterDays = (goal) => goal?.weeklyTarget ? Math.max(QUIET_GOAL_DAYS, Math.ceil(7 / goal.weeklyTarget) + 2) : QUIET_GOAL_DAYS;
+var isWeekOutOfReach = (goal, activity, now) => {
+  const monday = getCurrentGoalPeriodKey("weekly", now);
+  const start = Math.max(0, daysBetweenKeys2(monday, goalDateKey(new Date(goal.createdAt || now))));
+  if (start > 0) return false;
+  const today = goalDateKey(now);
+  const yesterday = shiftKey(today, -1);
+  const open = (key) => goal.checkins?.[key] !== false && !activity.events.some((e) => e.date === key);
+  const left = 7 - daysBetweenKeys2(monday, today) - (open(today) ? 0 : 1) + (yesterday >= monday && open(yesterday) ? 1 : 0);
+  return goal.weeklyTarget - activity.weekDaysKept > left;
+};
+var getGoalStatus = (goal, activity, now) => {
+  if (goal.completed) return "done";
+  if (isGoalOverdue(goal, now)) return "overdue";
+  if (activity.daysQuiet >= quietAfterDays(goal)) return "quiet";
+  if (goal.weeklyTarget) return isWeekOutOfReach(goal, activity, now) ? "behind" : "on-track";
+  if (getGoalPace(goal, now)?.status === "behind") return "behind";
+  return "on-track";
+};
+var paceLabel = (pace) => {
+  if (!pace || pace.status === "early") return null;
+  const word = { behind: "Behind pace", "on-pace": "On pace", ahead: "Ahead of pace" }[pace.status];
+  return `${word} (${Math.round(pace.progress * 100)}% done, ${Math.round(pace.expected * 100)}% of the time gone)`;
+};
+var cleanWeeklyTarget = (n) => {
+  const v = Math.round(Number(n));
+  return v >= 1 && v <= 7 ? v : null;
+};
+var makeGoal = ({ title, deadline = null, pinned = false, tag = null, weeklyTarget = null, now = Date.now() }) => normalizeGoal({
+  id: `goal_${now}`,
+  title: String(title || "").trim(),
+  deadline,
+  pinned,
+  tag: cleanTagName(tag) || null,
+  ...cleanTagName(tag) ? { tagSince: now } : {},
+  weeklyTarget: cleanWeeklyTarget(weeklyTarget),
+  notes: "",
+  completed: false,
+  createdAt: now,
+  updatedAt: now
+});
+
+// src/utils/achievementsMeta.js
+init_define_import_meta_env();
+var import_lucide_react2 = __toESM(require_lucide_react(), 1);
+var ACHIEVEMENTS = [
+  // Level milestones
+  { id: "level_5", label: "Rookie", desc: "Reach Level 5", Icon: import_lucide_react2.Star, tier: "bronze" },
+  { id: "level_10", label: "Veteran", desc: "Reach Level 10", Icon: import_lucide_react2.Sparkles, tier: "silver" },
+  { id: "level_20", label: "Elite", desc: "Reach Level 20", Icon: import_lucide_react2.Sparkle, tier: "gold" },
+  { id: "level_50", label: "Legendary", desc: "Reach Level 50", Icon: import_lucide_react2.Crown, tier: "platinum" },
+  // Task milestones
+  { id: "tasks_10", label: "Getting Started", desc: "Complete 10 tasks", Icon: import_lucide_react2.CheckSquare, tier: "bronze" },
+  { id: "tasks_50", label: "Task Master", desc: "Complete 50 tasks", Icon: import_lucide_react2.ClipboardList, tier: "silver" },
+  { id: "tasks_100", label: "Century", desc: "Complete 100 tasks", Icon: import_lucide_react2.Award, tier: "gold" },
+  // XP milestones (all-time XP: banked Daily Scores, see xpUtils)
+  { id: "xp_1000", label: "XP Initiate", desc: "Earn 1,000 lifetime XP", Icon: import_lucide_react2.Zap, tier: "bronze" },
+  { id: "xp_5000", label: "XP Adept", desc: "Earn 5,000 lifetime XP", Icon: import_lucide_react2.Zap, tier: "silver" },
+  { id: "xp_10000", label: "XP Master", desc: "Earn 10,000 lifetime XP", Icon: import_lucide_react2.Zap, tier: "gold" },
+  // Focus milestones
+  { id: "focus_5h", label: "Deep Work", desc: "Log 5 hours of focus", Icon: import_lucide_react2.Target, tier: "bronze" },
+  { id: "focus_25h", label: "Flow State", desc: "Log 25 hours of focus", Icon: import_lucide_react2.Flame, tier: "silver" },
+  { id: "focus_100h", label: "Time Warper", desc: "Log 100 hours of focus", Icon: import_lucide_react2.LoaderPinwheel, tier: "gold" },
+  // Habit streaks
+  { id: "habit_streak_7", label: "Creature of Habit", desc: "Achieve a 7-day habit streak", Icon: import_lucide_react2.Flame, tier: "bronze" },
+  { id: "habit_streak_30", label: "Iron Will", desc: "Achieve a 30-day habit streak", Icon: import_lucide_react2.Dumbbell, tier: "gold" },
+  // Commitments
+  { id: "commitments_7", label: "Word is Bond", desc: "Keep 7 commitments in a row", Icon: import_lucide_react2.Handshake, tier: "silver" },
+  // Journal
+  { id: "journal_7", label: "Reflective", desc: "Write 7 journal entries", Icon: import_lucide_react2.PenLine, tier: "bronze" },
+  { id: "journal_30", label: "Chronicler", desc: "Write 30 journal entries", Icon: import_lucide_react2.BookOpen, tier: "silver" },
+  // Goals
+  { id: "goals_5", label: "Goal Getter", desc: "Complete 5 goals", Icon: import_lucide_react2.Target, tier: "bronze" },
+  { id: "goals_20", label: "Goal Crusher", desc: "Complete 20 goals", Icon: import_lucide_react2.Crosshair, tier: "gold" },
+  { id: "milestones_25", label: "Steady Climber", desc: "Complete 25 goal milestones", Icon: import_lucide_react2.TrendingUp, tier: "bronze" }
+];
 
 // src/utils/morningJournal.js
 init_define_import_meta_env();
@@ -1360,6 +1450,7 @@ var describeBlock = (ev, todos, nowMs = Date.now()) => {
     time: `${fmtTime(ev.startHour, ev.startMin)}-${fmtTime(ev.endHour, ev.endMin)}`,
     title: ev.title,
     recurrence: ev.recurrence || "none",
+    ...blockGoalId(ev) != null ? { goalId: String(blockGoalId(ev)) } : {},
     ...ev._instanceDate ? {
       status,
       ...outcome?.reason ? { skipReason: outcome.reason } : {},
@@ -1445,6 +1536,12 @@ var findGoal = (state, goalId) => {
   const goal = (state.goals || []).find((g) => sameId2(g.id, goalId));
   if (!goal) throw new Error(`No goal with id ${goalId}. Call get_goals for current ids.`);
   return goal;
+};
+var resolveGoalTag = (state, raw, ownId = null) => {
+  const tag = canonicalTag(toTrimmedString(raw), state.user?.taskTags, state.todos) || null;
+  const owner = tag ? goalForTag(state.goals, tag) : null;
+  if (owner && !sameId2(owner.id, ownId)) throw new Error(`The tag "${tag}" already feeds the goal "${owner.title}". Use another tag, or link tasks with goalId.`);
+  return tag;
 };
 var patchBack = (item, fields) => {
   const keys = Object.keys(fields);
@@ -1584,13 +1681,15 @@ var READ_TOOLS = [
       const now = /* @__PURE__ */ new Date();
       return {
         goals: (state.goals || []).filter((g) => args?.include_completed || !g.completed).map((g) => {
-          const progress = getGoalProgress(g);
           const activity = getGoalActivity(g, state, now);
+          const progress = getGoalProgress(g, activity);
           const left = daysLeft(g, now);
           return {
             id: String(g.id),
             title: g.title,
             deadline: g.deadline || null,
+            ...g.tag ? { tag: g.tag } : {},
+            ...g.weeklyTarget ? { weeklyTarget: g.weeklyTarget } : {},
             ...left != null && !g.completed ? { daysLeft: left } : {},
             status: getGoalStatus(g, activity, now),
             pinned: !!g.pinned,
@@ -1841,6 +1940,7 @@ var AUTO_TOOLS = [
       recurrenceDays: WEEKDAYS,
       notes: S("Optional notes shown on hover."),
       category: E(CATEGORY_IDS, `What area of life the block is; it sets the block's color. ${CATEGORY_GUIDE}.`),
+      goalId: S("Optional id of the goal this block moves forward (get_goals). Doing the block then counts as progress. Set it whenever the block clearly serves one of their goals."),
       task_ids: ARR(S("Task id from get_tasks."), `Optional existing tasks to link: they show as a checklist inside the block. ${TASK_IDS_HINT}`)
     }, ["title", "date", "startTime", "endTime"]),
     prepare: (args, { state }) => {
@@ -1851,6 +1951,7 @@ var AUTO_TOOLS = [
       const times = normalizeTimeRange(args?.startTime, args?.endTime);
       const recurrence = VALID_RECURRENCE.includes(args?.recurrence) ? args.recurrence : "none";
       const linked = findTasks(state, Array.isArray(args?.task_ids) ? args.task_ids : []);
+      const goal = has(args, "goalId") && toTrimmedString(String(args.goalId)) ? findGoal(state, args.goalId) : null;
       const item = withLinkedTasks({
         id: makeNumericId(),
         title,
@@ -1865,13 +1966,14 @@ var AUTO_TOOLS = [
         bonusTasks: [],
         completed: false,
         completedDates: [],
-        ...aiCategoryFields(args?.category)
+        ...aiCategoryFields(args?.category),
+        ...goal ? { goalId: goal.id } : {}
       }, linked);
       const repeat = recurrence === "none" ? "" : `, repeats ${recurrence}`;
       return {
         op: { collection: "calendarEvents", kind: "insert", item },
         inverse: { collection: "calendarEvents", kind: "remove", id: item.id },
-        label: `Scheduled "${title}" ${date} ${fmtTime(times.startHour, times.startMin)}-${fmtTime(times.endHour, times.endMin)}${repeat}${linked.length ? `, linked to ${linked.length} task${linked.length === 1 ? "" : "s"}` : ""}`,
+        label: `Scheduled "${title}" ${date} ${fmtTime(times.startHour, times.startMin)}-${fmtTime(times.endHour, times.endMin)}${repeat}${linked.length ? `, linked to ${linked.length} task${linked.length === 1 ? "" : "s"}` : ""}${goal ? `, for "${goal.title}"` : ""}`,
         result: { eventId: String(item.id), ...linked.length ? { linkedTasks: linked.map((t) => ({ taskId: String(t.id), text: t.text })) } : {} }
       };
     }
@@ -1949,7 +2051,9 @@ var AUTO_TOOLS = [
     parameters: OBJ({
       title: S("The goal, short and specific, in their words."),
       deadline: S("Optional YYYY-MM-DD it should be done by. Omit for no deadline."),
-      pinned: B("Pin it as a focus goal (default false).")
+      pinned: B("Pin it as a focus goal (default false)."),
+      tag: S("Optional task tag (get_tasks allTags) that feeds it: every task with that tag counts as progress. One open goal per tag."),
+      weeklyTarget: I('Only for a repeating goal ("read 5 nights a week"): days per week, 1-7. Omit for something reached once.')
     }, ["title"]),
     prepare: (args, { state }) => {
       const title = toTrimmedString(args?.title).slice(0, 140);
@@ -1959,12 +2063,13 @@ var AUTO_TOOLS = [
       if ((state.goals || []).some((g) => !g.completed && g.title.trim().toLowerCase() === title.toLowerCase())) {
         throw new Error("A goal with that title already exists. Call get_goals.");
       }
-      const goal = makeGoal({ title, deadline, pinned: args?.pinned === true });
+      const tag = resolveGoalTag(state, args?.tag);
+      const goal = makeGoal({ title, deadline, pinned: args?.pinned === true, tag, weeklyTarget: args?.weeklyTarget });
       goal.id = makeId("goal");
       return {
         op: { collection: "goals", kind: "insert", item: goal },
         inverse: { collection: "goals", kind: "remove", id: goal.id },
-        label: `Created goal "${title}"${deadline ? ` (by ${deadline})` : ""}`,
+        label: `Created goal "${title}"${deadline ? ` (by ${deadline})` : ""}${goal.weeklyTarget ? `, ${goal.weeklyTarget}x a week` : ""}${tag ? `, tag ${tag}` : ""}`,
         result: { goalId: goal.id }
       };
     }
@@ -2076,13 +2181,14 @@ var CONFIRM_TOOLS = [
   },
   {
     name: "update_calendar_event",
-    description: "Edit a time block's title, notes, times, color or linked tasks. Only the fields you pass change; to change its day use move_calendar_event. On a recurring block the change applies to the whole series. Needs the user's approval. Returns the updated block.",
+    description: "Edit a time block's title, notes, times, color, goal or linked tasks. Only the fields you pass change; to change its day use move_calendar_event. On a recurring block the change applies to the whole series. Needs the user's approval. Returns the updated block.",
     parameters: OBJ({
       eventId: S("eventId from get_calendar."),
       title: S("New title."),
       notes: S("New notes (replaces the old ones; an empty string clears them)."),
       startTime: S("New start HH:MM 24h. The end stays where it is unless endTime is passed too."),
       endTime: S("New end HH:MM 24h. The start stays where it is unless startTime is passed too."),
+      goalId: S('Id of the goal this block moves forward (get_goals), or "none" to unlink it.'),
       color: S('New color as hex like #38bdf8, or "none" to go back to its category color.'),
       task_ids: ARR(S("Task id from get_tasks."), `The full list of tasks linked to the block (replaces the old one; [] unlinks them all). ${TASK_IDS_HINT}`)
     }, ["eventId"]),
@@ -2138,6 +2244,17 @@ var CONFIRM_TOOLS = [
         } else if (color !== event.color?.toLowerCase()) {
           fields.color = color;
           changes.push(`color ${color}`);
+        }
+      }
+      if (has(args, "goalId")) {
+        const raw = toTrimmedString(String(args.goalId));
+        const goal = !raw || raw.toLowerCase() === "none" ? null : findGoal(state, raw);
+        if (String(blockGoalId(event) ?? "") !== String(goal?.id ?? "")) {
+          const next2 = withBlockGoal(event, goal?.id ?? null);
+          if (goal) fields.goalId = goal.id;
+          else if (event.goalId != null) unset.push("goalId");
+          if (next2.plan !== event.plan) fields.plan = next2.plan;
+          changes.push(goal ? `for goal "${goal.title}"` : "unlink its goal");
         }
       }
       const ops = [];
@@ -2235,14 +2352,16 @@ var CONFIRM_TOOLS = [
   },
   {
     name: "update_goal",
-    description: "Edit a goal: title, deadline, WOOP obstacle, if-then plan, or pinned. Needs the user's approval.",
+    description: "Edit a goal: title, deadline, tag, weekly target, WOOP obstacle, if-then plan, or pinned. Needs the user's approval.",
     parameters: OBJ({
       goalId: S("Goal id from get_goals."),
       title: S("New title."),
       deadline: S('New deadline YYYY-MM-DD, or "none" to remove it.'),
       obstacle: S("The main inner obstacle (WOOP)."),
       ifThenPlan: S('"If <obstacle>, then I will <action>."'),
-      pinned: B("Pin or unpin the goal.")
+      pinned: B("Pin or unpin the goal."),
+      tag: S('Task tag that feeds it (every task with that tag counts as progress), or "none".'),
+      weeklyTarget: I("Days per week for a repeating goal, 1-7; 0 makes it a goal reached once.")
     }, ["goalId"]),
     prepare: (args, { state }) => {
       const goal = findGoal(state, args?.goalId);
@@ -2257,13 +2376,19 @@ var CONFIRM_TOOLS = [
         if (deadline && !normalizeDateKey(deadline)) throw new Error('deadline must be YYYY-MM-DD or "none".');
         if (deadline !== (goal.deadline || null)) fields.deadline = deadline;
       }
+      if (has(args, "tag")) {
+        const raw = toTrimmedString(args.tag);
+        const next = setGoalTag(goal, raw.toLowerCase() === "none" ? null : resolveGoalTag(state, raw, goal.id));
+        if (next !== goal) Object.assign(fields, { tag: next.tag, tagSince: next.tagSince });
+      }
+      if (has(args, "weeklyTarget") && cleanWeeklyTarget(args.weeklyTarget) !== (goal.weeklyTarget || null)) fields.weeklyTarget = cleanWeeklyTarget(args.weeklyTarget);
       if (typeof args?.pinned === "boolean" && args.pinned !== !!goal.pinned) fields.pinned = args.pinned;
       if (!Object.keys(fields).length) throw new Error("Nothing to change.");
       fields.updatedAt = Date.now();
       return {
         op: { collection: "goals", kind: "patch", id: goal.id, fields },
         inverse: { collection: "goals", kind: "patch", id: goal.id, ...patchBack(goal, fields) },
-        label: `Update goal "${goal.title}": ${Object.keys(fields).filter((key) => key !== "updatedAt").join(", ")}`
+        label: `Update goal "${goal.title}": ${Object.keys(fields).filter((key) => key !== "updatedAt" && key !== "tagSince").join(", ")}`
       };
     }
   },
@@ -2553,6 +2678,7 @@ Write tools change the user's real data. Additive ones (create_*, add_*, log_hab
 Tools marked destructive (update_*, move_*, delete_*, forget, set_north_star) change or remove existing data: always ask the user and get a yes before calling them.
 Time blocks have a status: pending, done, partly or skipped. slipped: true means it didn't happen (skipped, or it ended while still pending).
 log_habit and add_journal_entry count toward the Daily Score, so only record what the user says they did or wrote.
+Goals move when linked work gets done: tasks carrying the goal's tag, or tasks and blocks given its goalId. When you plan a day, set goalId on blocks that serve a goal.
 Ids come from the get_* tools; never guess one. Dates are YYYY-MM-DD in the user's timezone.`;
 var toJsonSchema = (schema) => {
   if (Array.isArray(schema)) return schema.map(toJsonSchema);
@@ -2602,6 +2728,7 @@ var makeId2 = (prefix) => `${prefix}_${Date.now()}_${Math.floor(Math.random() * 
 var callTool = async (uid, name, args = {}) => {
   const { state, timezone } = await loadState(uid);
   if (timezone) process.env.TZ = timezone;
+  state.todos = syncTagGoals(state.todos, state.goals);
   if (name === "get_today") {
     const { v: _v, generatedAt: _g, ...snapshot } = buildWidgetSnapshot(state, /* @__PURE__ */ new Date());
     const todaysBlocks = describeBlocksOn(state, [getLocalDateKey2(0)]);

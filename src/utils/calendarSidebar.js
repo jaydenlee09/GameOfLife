@@ -151,6 +151,7 @@ export const rescheduledCopy = (ev, dateKey, startMins, id = Date.now()) => {
     completed: false, completedDates: [],
     ...storedCategoryFields(ev),
     ...(ev.plan?.kind ? { plan } : {}),
+    ...(ev.goalId != null ? { goalId: ev.goalId } : {}),
     rescheduledFrom: { id: ev.id, date: ev._instanceDate || ev.date },
   };
 };

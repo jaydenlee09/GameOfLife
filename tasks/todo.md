@@ -1,5 +1,69 @@
 # Todo
 
+## PLANNED, awaiting approval (2026-12-13): Goals that stay in front of you
+
+Why: zero open goals today, so every goal surface is empty. 17 of 20 listed tasks carry a tag, 1 carries a goal. Mornings get
+filled in 14 of 14 days, the Weekly Reset finished 1 of 5 times. So: goals feed on tags, live in the morning journal, and APEX proposes them.
+
+Decisions (user, Q&A): one open goal per tag; repeating goals are asked about the next morning (no new habit, Daily Score
+unchanged); AI plan changes move under "Change" in the weekly check. Goals never add to the Daily Score.
+
+New data (all optional, no migration): `goal.tag`, `goal.weeklyTarget` (1-7), `goal.checkins[date] = false` ("asked, no"),
+`goal.weekCheck { week, verdict }`, `event.goalId`, `entry.morning.winGoalId`, `user.goalIdeas { madeOn, ideas, dismissed }`.
+
+### Phase 1: Goals track themselves (tags, blocks, repeating goals)
+- [ ] `goalUtils`: `goalForTag` (oldest open goal with the tag), `goalOfTask` (the task's own goalId wins, then its tags),
+      `blockGoalId` (`ev.goalId ?? ev.plan?.goalId`). getGoalEvents, getNextStep and the goal card's task list read through them.
+      Tagged work counts from the day the goal got the tag, not before.
+- [ ] A block with any linked task counts (today only `plan.taskId` does). A block and its finished task on the same day = one thing.
+- [ ] TRAP: `pruneDoneTasks` deletes done tasks after 7 days unless they have a goalId. Before pruning, and before a goal is
+      finished or changes tag, write the goalId onto its tagged done tasks, so progress never shrinks.
+- [ ] Renaming, merging or deleting a tag updates the goal (TasksPage tag handlers). A merge leaves the older goal with the tag.
+- [ ] Repeating goals: `weeklyTarget`, progress "3 of 5 this week" (Mon-Sun), no pace, never auto-complete. Audit every
+      `progress.kind` caller (Home, Goals, Statistics, assistant, push, Plan My Day).
+- [ ] Block editor: Goal picker, carried through this / this & future / all edits. Focus sessions started from the block inherit it.
+- [ ] Assistant + Claude connector: `goalId` on create/update_calendar_event, `tag` + `weeklyTarget` on create/update_goal,
+      both in get_goals. Rebuild `api/connector.js`.
+
+### Phase 2: Morning check-in
+- [ ] Wake step: "Last night: ready for bed by 9:45?" Yes / No per repeating goal, saved on yesterday. Skipped if already answered.
+- [ ] Focus step opens with "Your goals" (max 3): progress, next step, one tap to make it today's win. Replaces the goal chip in
+      the win suggestions so nothing shows twice.
+- [ ] A win picked from a goal keeps `winGoalId` until the text is rewritten. Tonight's "Did it" also counts for that goal.
+- [ ] Close the Day keeps its goal ticks, now including repeating goals.
+
+### Phase 3: APEX suggests goals
+- [ ] `goalIdeas.js`, three sources: a busy tag with no goal (3+ tasks done in 7 days); a test or due date in the next 21 days
+      (day events, tasks, blocks); a repeat in wins, commitments and "improve" items (last 21 days).
+- [ ] First two are plain code. Only the repeat uses Gemini, which must cite entry dates; code checks them, needs 3+ real days and
+      does the counting. If Gemini fails, the first two still show.
+- [ ] Refreshes weekly, and when a goal is finished, only while fewer than 3 goals are open. Background request (rate-gated).
+- [ ] Shown in the morning Focus step, the Goals page and Home's empty Goals row: Add / Edit / Not now (hidden 30 days).
+- [ ] Finishing a goal, from any screen, goes through one App-level `completeGoal` that opens "What's next?" with the ideas.
+- [ ] `goals` push: after 3 days with no open goal, once a week, opens Goals.
+
+### Phase 4: Weekly check replaces the Reset's goal step
+- [ ] `GoalWeekCheck`: each goal's week in one line, then Keep / Change / Drop. Saved on `goal.weekCheck`.
+- [ ] Change = AI suggestions for that one goal (existing recalibration, made per goal, only runs on tap) + manual edit.
+      Drop = today's delete (tasks and habits stay, unlinked) with Undo.
+- [ ] Shows Sunday in Close the Day, on the Goals page, and at the top of the Reset's Plan step; Monday's Focus step if unanswered.
+- [ ] Reset goes from 5 steps to 4. Old reviews still open, including ones with saved goal changes. The Sunday push mentions the check.
+
+### Phase 5: One-line creation
+- [ ] Quick add = title, tag chip, optional deadline (default becomes No date) and Once / Weekly. "5 nights a week" in the title
+      sets Weekly, and a tag named in the title picks that tag. Both can be changed. A taken tag says which goal has it.
+- [ ] Cards show title, progress, next step. Milestones, obstacle, notes, habits sit under "More", which starts open if it has content.
+- [ ] "Shape with AI" stays as the optional route, and also fills tag and weekly target.
+
+### Verify (each phase, before its own commit)
+- [ ] Node checks: tag match, shared tag, rename/merge, 7-day cleanup, block dedupe, Monday answering for Sunday, DST, old goals unchanged.
+- [ ] Daily Score and XP identical before and after on the same seeded data.
+- [ ] AI ideas: invented dates, under 3 days, empty, error, no key.
+- [ ] Connector: real MCP client against a fake Firestore; load with `--no-experimental-require-module`; Undo from Activity.
+- [ ] UI at 1280 + 375 in the harness (local-only, fake clock: Sunday night, Monday morning); lint = HEAD; vite, connector, functions builds.
+
+Order: 1 -> 2 -> 3 -> 4 -> 5 (2-4 need Phase 1; 5 is polish). Not included: Daily Score changes, limits on goal count, importing old goals.
+
 ## Done, pushed (2026-12-13): No Phone editor, "this only" / "this & future"
 
 - [x] "This block only" saves a one-off and keeps that day's check-in; "This & future" splits the series (shared `splitSeries`).

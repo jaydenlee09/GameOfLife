@@ -544,7 +544,7 @@ function WhyTile({ northStar, weekPriority, experiment, goals, goalData, now, on
             {focus.map((g) => {
               const activity = getGoalActivity(g, goalData, now);
               const status = getGoalStatus(g, activity, now);
-              const progress = getGoalProgress(g);
+              const progress = getGoalProgress(g, activity);
               const left = daysLeft(g, now);
               const meta = status === 'overdue' ? 'Overdue'
                 : status === 'quiet' ? `Quiet ${activity.daysQuiet}d`

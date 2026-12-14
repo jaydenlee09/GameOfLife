@@ -17,6 +17,7 @@ import {
 import {
   findFreeSlot, getComingUp, templateCategoryLookup, getSlippedBlocks, handleSlippedBlock, rescheduledCopy, blockMinutes,
 } from '../utils/calendarSidebar';
+import { blockGoalId, withBlockGoal, getActiveGoals } from '../utils/goalUtils';
 import { dayLabel, getWeekTasks, todayQueue } from '../utils/taskUtils';
 import { findBlockInstance } from '../utils/completionUtils';
 import TodayStrip from './calendar/TodayStrip';
@@ -209,6 +210,7 @@ const buildDetachedInstanceEvent = (ev, overrides = {}) => {
     completedDates: [],
     ...(storedOutcome(ev) ? { outcome: storedOutcome(ev) } : {}),
     ...storedCategoryFields(ev),
+    ...(blockGoalId(ev) != null ? { goalId: blockGoalId(ev) } : {}),
   };
 };
 const buildDetachedNoPhoneInstance = (block, overrides = {}) => {
@@ -238,7 +240,7 @@ const BLOCK_STATUS_OPTIONS = [
 const defaultForm = (o = {}) => ({
   title: '', date: toDateKey(new Date()),
   startHour: 9, startMin: 0, endHour: 10, endMin: 0,
-  xpAmount: 20, recurrence: 'none', recurrenceDays: [], notes: '', subEvents: [], bonusTasks: [], planTaskId: null,
+  xpAmount: 20, recurrence: 'none', recurrenceDays: [], notes: '', subEvents: [], bonusTasks: [], planTaskId: null, goalId: null,
   category: null, aiCategory: null, origTitle: '', color: '', ...o,
 });
 const defaultTmplForm = () => ({ title: '', duration: 60, xpAmount: 20, recurrence: 'none', recurrenceDays: [], category: null });
@@ -421,7 +423,7 @@ export default function CalendarPage({
       title: e.title, date: e.date, startHour: e.startHour, startMin: e.startMin, endHour: e.endHour, endMin: e.endMin,
       xpAmount: e.xpAmount, recurrence: e.recurrence, recurrenceDays: e.recurrenceDays.length ? e.recurrenceDays : [weekdayOfDateKey(e.date)],
       notes: e.notes || '', subEvents: cloneSubEvents(e.subEvents), bonusTasks: cloneBonusTasks(e.bonusTasks),
-      planTaskId: ev.plan?.taskId ?? null, ...categoryFormFields(e),
+      planTaskId: ev.plan?.taskId ?? null, goalId: blockGoalId(ev), ...categoryFormFields(e),
     };
   };
 
@@ -504,12 +506,12 @@ export default function CalendarPage({
     closeDayEventModal();
   };
 
-  const buildEventFromForm = (id) => applyCategoryForm({
+  const buildEventFromForm = (id) => withBlockGoal(applyCategoryForm({
     id: id || Date.now(), title: form.title.trim(), date: form.date,
     startHour: form.startHour, startMin: form.startMin, endHour: form.endHour, endMin: form.endMin,
     xpAmount: Number(form.xpAmount)||20, recurrence: form.recurrence, recurrenceDays: form.recurrenceDays||[],
     notes: form.notes||'', subEvents: cloneSubEvents(form.subEvents||[]), bonusTasks: cloneBonusTasks(form.bonusTasks||[]), completed: false, completedDates: [],
-  }, form);
+  }, form), form.goalId);
 
   const isFormValid = () => form.title.trim() && form.date && (form.endHour*60+form.endMin) > (form.startHour*60+form.startMin);
 
@@ -517,12 +519,12 @@ export default function CalendarPage({
 
   const updateEvent = () => {
     if (!isFormValid()) return;
-    const applyForm = (ev) => applyCategoryForm({
+    const applyForm = (ev) => withBlockGoal(applyCategoryForm({
       ...ev, title:form.title.trim(), date:form.date, startHour:form.startHour, startMin:form.startMin,
       endHour:form.endHour, endMin:form.endMin, xpAmount:Number(form.xpAmount)||20,
       recurrence:form.recurrence, recurrenceDays:form.recurrenceDays||[], notes:form.notes||'', subEvents:cloneSubEvents(form.subEvents||[]), bonusTasks:cloneBonusTasks(form.bonusTasks||[]),
       ...(ev.plan?.taskId != null && form.planTaskId == null ? { plan: unlinkPlanTask(ev.plan) } : {}),
-    }, form);
+    }, form), form.goalId);
     const newId = Date.now();
     setCalendarEvents(prev=>prev.flatMap(ev=>{
       if (ev.id !== editingId) return [ev];
@@ -1139,6 +1141,10 @@ export default function CalendarPage({
     const today = todayQueue(open, todayKey);
     return { today, later: open.filter((t) => !today.includes(t)) };
   })();
+  // Open goals, plus the block's own if it has been achieved since.
+  const goalOptions = modal === 'create' || modal === 'edit'
+    ? [...getActiveGoals(goals), ...goals.filter((g) => g.completed && String(g.id) === String(form.goalId))]
+    : [];
   const removeBonusTask = (id) => setForm((currentForm) => ({
     ...currentForm,
     bonusTasks: (currentForm.bonusTasks || []).filter((task) => task.id !== id),
@@ -1753,6 +1759,7 @@ export default function CalendarPage({
       : ev.recurrence === 'weekly'
         ? recurDays.map(d => WEEKDAY_LABELS[d]).join(' ')
         : null;
+    const goalTitle = blockGoalId(ev) != null ? goals.find((g) => String(g.id) === String(blockGoalId(ev)))?.title : null;
     const hasDetail = subEvents.length > 0 || bonusTasks.length > 0 || Boolean(notes);
 
     return (
@@ -1779,6 +1786,7 @@ export default function CalendarPage({
         <div className="cal-hovercard-chips">
           <span className="cal-hovercard-chip cal-hovercard-chip--kind">{categoryMeta(blockCategory(ev)).label}</span>
           {kind !== 'event' && <span className="cal-hovercard-chip">{BLOCK_KIND_LABELS[kind]}</span>}
+          {goalTitle && <span className="cal-hovercard-chip"><Target size={9} strokeWidth={3} />{goalTitle}</span>}
           {recurLabel && (
             <span className="cal-hovercard-chip"><Repeat size={9} strokeWidth={3} />{recurLabel}</span>
           )}
@@ -2182,6 +2190,17 @@ export default function CalendarPage({
                   <button type="button" className="cal-btn cal-btn--ghost cal-bonus-add-btn" disabled={!newBonusTask.title.trim()} onClick={addBonusTask}>Add Task</button>
                 </div>
               </div>
+              {goalOptions.length > 0 && (
+                <div className="cal-field">
+                  <label className="cal-label" htmlFor="cal-goal">Goal</label>
+                  <select id="cal-goal" className="cal-input cal-link-select" value={form.goalId != null ? String(form.goalId) : ''}
+                    onChange={(e)=>setForm(f=>({...f,goalId:goalOptions.find((g)=>String(g.id)===e.target.value)?.id ?? null}))}>
+                    <option value="">No goal</option>
+                    {goalOptions.map((g)=><option key={g.id} value={String(g.id)}>{g.title}</option>)}
+                  </select>
+                  {form.goalId != null && <p className="cal-field-hint">Doing this block counts toward the goal.</p>}
+                </div>
+              )}
               <div className="cal-field">
                 <label className="cal-label">Notes</label>
                 <textarea className="cal-input cal-textarea" placeholder="Optional notes…" rows={3} value={form.notes} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}/>

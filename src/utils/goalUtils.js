@@ -8,6 +8,14 @@
 // `periodKey`). They now have an optional `deadline` ('YYYY-MM-DD' | null).
 // normalizeGoal gives a bucketed goal the last day of its bucket as its
 // deadline; `period` stays on old goals only so their XP doesn't change.
+//
+// A goal can also have a `tag` (a task tag's name; `tagSince` = when it got it):
+// every task with that tag counts toward it, see syncTagGoals. And a `weeklyTarget`
+// (1-7) makes it a repeating goal, "5 nights a week": its progress is the days it
+// was kept this Monday-Sunday week, and it never completes by itself.
+
+import { hasTag, tagKey, cleanTagName } from './taskTags';
+import { linkedTaskIds } from './calendarUtils';
 
 export const GOAL_XP_BY_PERIOD = { weekly: 50, monthly: 150, yearly: 400 };
 export const MILESTONE_XP = 15;
@@ -30,6 +38,9 @@ const shiftKey = (key, days) => {
   d.setDate(d.getDate() + days);
   return goalDateKey(d);
 };
+
+/** 'YYYY-MM-DD' `days` after `key`. */
+export const shiftGoalKey = (key, days) => shiftKey(key, days);
 
 /** Whole days from dateKey `a` to dateKey `b` (DST-safe). */
 const daysBetweenKeys = (a, b) => Math.round((parseKey(b) - parseKey(a)) / DAY_MS);
@@ -75,6 +86,8 @@ export const normalizeGoal = (goal) => {
     unit: '',
     completedAt: null,
     checkins: {},
+    tag: null,
+    weeklyTarget: null,
     ...goal,
   };
   if (!('deadline' in out)) out.deadline = periodEndKey(out.period, out.periodKey);
@@ -153,7 +166,22 @@ export const goalCompletionXp = (goal) => Math.max(0, goalXpTotal(goal) - (goal.
 
 // ─── Progress ─────────────────────────────────────────────────────────────────
 
-export const getGoalProgress = (goal) => {
+const weekdaysKept = (dates, now) => {
+  const monday = getCurrentGoalPeriodKey('weekly', now);
+  const today = goalDateKey(now);
+  return new Set(dates.filter((d) => d >= monday && d <= today)).size;
+};
+
+/**
+ * { ratio, done, total, kind }. kind 'weekly' (a repeating goal) is the days kept this
+ * week: pass the goal's `activity` so linked work counts, else only its check-ins do.
+ */
+export const getGoalProgress = (goal, activity = null) => {
+  if (goal.weeklyTarget > 0) {
+    const done = activity ? activity.weekDaysKept
+      : weekdaysKept(Object.keys(goal.checkins || {}).filter((d) => goal.checkins[d]), new Date());
+    return { ratio: Math.min(1, done / goal.weeklyTarget), done, total: goal.weeklyTarget, kind: 'weekly' };
+  }
   const milestones = goal.milestones || [];
   if (milestones.length > 0) {
     const done = milestones.filter((m) => m.completed).length;
@@ -170,19 +198,92 @@ export const getGoalProgress = (goal) => {
 
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
+// ─── Tags: tasks find their goal by themselves ───────────────────────────────
+
+/** The open goal a tag feeds. One per tag: if two claim it (a merge), the older one has it. */
+export const goalForTag = (goals, tag) => {
+  const key = tagKey(tag);
+  if (!key) return null;
+  return (goals || []).filter((g) => !g.completed && tagKey(g.tag) === key)
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0] || null;
+};
+
+/**
+ * Writes each tagged task's goal onto it (`goalId`, with `goalVia: 'tag'`), so every
+ * goal surface reads tagged and hand-linked work the same way, and pruneDoneTasks
+ * keeps it. Returns the same array when nothing changes.
+ * - A goal you picked yourself is never touched; nor is "No goal" (`goalVia: 'manual'`).
+ * - Finished tasks only count from the day the goal got its tag, and stay with the
+ *   goal they counted for once it's achieved.
+ */
+export const syncTagGoals = (todos, goals) => {
+  const list = todos || [];
+  const byId = new Map((goals || []).map((g) => [String(g.id), g]));
+  const tagged = [...new Set((goals || []).filter((g) => !g.completed && g.tag).map((g) => goalForTag(goals, g.tag)))];
+  let changed = false;
+  const next = list.map((t) => {
+    const viaTag = t.goalVia === 'tag';
+    if (t.goalVia === 'manual' || (t.goalId != null && !viaTag)) return t;
+    const current = viaTag ? byId.get(String(t.goalId)) : null;
+    // Done for a goal that's still here: that's history, even if the goal's tag moves on.
+    if (t.completed && current) return t;
+    const goal = tagged.find((g) => hasTag(t, g.tag)
+      && (!t.completed || (t.completedAt && goalDateKey(new Date(t.completedAt)) >= goalDateKey(new Date(g.tagSince || g.createdAt || 0)))));
+    if (goal ? sameId(t.goalId, goal.id) : t.goalId == null) return t;
+    changed = true;
+    if (goal) return { ...t, goalId: goal.id, goalVia: 'tag' };
+    const { goalVia: _via, ...rest } = t;
+    return { ...rest, goalId: null };
+  });
+  return changed ? next : list;
+};
+
+/** The goal with another tag (or none); tagged work counts from now on. */
+export const setGoalTag = (goal, tag, now = Date.now()) => {
+  const name = cleanTagName(tag) || null;
+  if (tagKey(name) === tagKey(goal.tag)) return goal;
+  return { ...goal, tag: name, tagSince: name ? now : null, updatedAt: now };
+};
+
+/** Goals follow a renamed or deleted (`to` null) tag. Renaming onto a tag another open goal has leaves it with the older one. */
+export const renameTagOnGoals = (goals, from, to) => {
+  const key = tagKey(from);
+  const name = cleanTagName(to) || null;
+  if (!key || !(goals || []).some((g) => tagKey(g.tag) === key)) return goals;
+  const next = goals.map((g) => (tagKey(g.tag) === key ? { ...g, tag: name } : g));
+  const owner = goalForTag(next, name);
+  return next.map((g) => (name && !g.completed && tagKey(g.tag) === tagKey(name) && g !== owner ? { ...g, tag: null } : g));
+};
+
+/** A block's goal: the one picked on it, else the one Plan My Day made it for. */
+export const blockGoalId = (ev) => ev?.goalId ?? ev?.plan?.goalId ?? null;
+
+/** The block with `goalId` as its goal (null = none), dropping the planner's link when it's a different one. */
+export const withBlockGoal = (ev, goalId) => {
+  if (sameId(blockGoalId(ev), goalId) || (goalId == null && blockGoalId(ev) == null)) return ev;
+  const { goalId: _old, ...rest } = ev;
+  const out = goalId == null ? rest : { ...rest, goalId };
+  if (out.plan?.goalId == null) return out;
+  const { goalId: _planned, ...plan } = out.plan;
+  return { ...out, plan: { ...plan, ...(plan.kind === 'goal' ? { kind: 'event' } : {}) } };
+};
+
 /**
  * Everything that counted toward `goal`, newest first, as { date, at, kind, label, minutes? }.
  * Kinds: task (linked task done), habit (linked habit checked), focus (session on the
- * goal or on one of its tasks), block (goal/task block done or partly), milestone,
+ * goal or on one of its tasks), block (a block for the goal or one of its tasks, done
+ * or partly; not when that day's linked task already counted), milestone,
  * checkin (a manual "moved it today" tap, or the number being raised).
  */
 export const getGoalEvents = (goal, { todos = [], habits = [], pomodoroSessions = [], calendarEvents = [] } = {}) => {
   const events = [];
   const taskIds = new Set(todos.filter((t) => sameId(t.goalId, goal.id)).map((t) => String(t.id)));
   const keyOfMs = (ms) => goalDateKey(new Date(ms));
+  const doneOn = new Map(); // task id → the day it was finished
 
   todos.forEach((t) => {
     if (taskIds.has(String(t.id)) && t.completed && t.completedAt) {
+      doneOn.set(String(t.id), keyOfMs(t.completedAt));
       events.push({ date: keyOfMs(t.completedAt), at: t.completedAt, kind: 'task', label: t.text });
     }
   });
@@ -201,13 +302,13 @@ export const getGoalEvents = (goal, { todos = [], habits = [], pomodoroSessions 
     });
   });
   calendarEvents.forEach((ev) => {
-    const linked = sameId(ev.plan?.goalId, goal.id) || (ev.plan?.taskId != null && taskIds.has(String(ev.plan.taskId)));
-    if (!linked) return;
+    const blockTasks = linkedTaskIds(ev).map(String).filter((id) => taskIds.has(id));
+    if (!sameId(blockGoalId(ev), goal.id) && !blockTasks.length) return;
     const outcomes = !ev.recurrence || ev.recurrence === 'none'
       ? (ev.outcome ? { [ev.date]: ev.outcome } : (ev.completed ? { [ev.date]: { status: 'done' } } : {}))
       : ev.outcomes || {};
     Object.entries(outcomes).forEach(([date, o]) => {
-      if (o?.status === 'done' || o?.status === 'partly') {
+      if ((o?.status === 'done' || o?.status === 'partly') && !blockTasks.some((id) => doneOn.get(id) === date)) {
         events.push({ date, at: o.at || parseKey(date)?.getTime(), kind: 'block', label: ev.title });
       }
     });
@@ -243,6 +344,7 @@ export const getGoalActivity = (goal, data, now) => {
     events,
     strip,
     weekCount: week.length,
+    weekDaysKept: weekdaysKept(events.map((e) => e.date), now),
     weekMinutes: week.reduce((s, e) => s + (e.minutes || 0), 0),
     lastMovedDate: lastDate || null,
     daysQuiet: Math.max(0, daysBetweenKeys(sinceKey, today)),
@@ -263,7 +365,7 @@ export const PACE_SLACK = 0.15;
  * status is 'early' (under 15% of the time gone), 'behind', 'on-pace' or 'ahead'.
  */
 export const getGoalPace = (goal, now) => {
-  if (goal.completed || !goal.deadline || !goal.createdAt) return null;
+  if (goal.completed || !goal.deadline || !goal.createdAt || goal.weeklyTarget) return null;
   const progress = getGoalProgress(goal);
   if (progress.kind === 'binary') return null;
   const start = new Date(goal.createdAt);
@@ -279,11 +381,27 @@ export const getGoalPace = (goal, now) => {
   return { status: diff < -PACE_SLACK ? 'behind' : diff > PACE_SLACK ? 'ahead' : 'on-pace', expected, progress: ratio };
 };
 
+/** Days without progress before a goal reads as quiet (a once-a-week goal gets longer). */
+export const quietAfterDays = (goal) => (goal?.weeklyTarget ? Math.max(QUIET_GOAL_DAYS, Math.ceil(7 / goal.weeklyTarget) + 2) : QUIET_GOAL_DAYS);
+
+/** A repeating goal that can't reach its target in the days left this week (a day you haven't answered for yet may still count). */
+const isWeekOutOfReach = (goal, activity, now) => {
+  const monday = getCurrentGoalPeriodKey('weekly', now);
+  const start = Math.max(0, daysBetweenKeys(monday, goalDateKey(new Date(goal.createdAt || now))));
+  if (start > 0) return false; // its first week is short: no verdict
+  const today = goalDateKey(now);
+  const yesterday = shiftKey(today, -1);
+  const open = (key) => goal.checkins?.[key] !== false && !activity.events.some((e) => e.date === key);
+  const left = 7 - daysBetweenKeys(monday, today) - (open(today) ? 0 : 1) + (yesterday >= monday && open(yesterday) ? 1 : 0);
+  return goal.weeklyTarget - activity.weekDaysKept > left;
+};
+
 /** 'done' | 'overdue' | 'quiet' | 'behind' (moving, but slower than the deadline needs) | 'on-track'. */
 export const getGoalStatus = (goal, activity, now) => {
   if (goal.completed) return 'done';
   if (isGoalOverdue(goal, now)) return 'overdue';
-  if (activity.daysQuiet >= QUIET_GOAL_DAYS) return 'quiet';
+  if (activity.daysQuiet >= quietAfterDays(goal)) return 'quiet';
+  if (goal.weeklyTarget) return isWeekOutOfReach(goal, activity, now) ? 'behind' : 'on-track';
   if (getGoalPace(goal, now)?.status === 'behind') return 'behind';
   return 'on-track';
 };
@@ -332,12 +450,12 @@ export const getFocusGoal = (goals) => getActiveGoals(goals)[0] || null;
 
 /** One line for AI prompts: title, deadline, progress, momentum. */
 export const describeGoal = (goal, data, now) => {
-  const p = getGoalProgress(goal);
   const a = getGoalActivity(goal, data, now);
+  const p = getGoalProgress(goal, a);
   const parts = [
     `${goal.pinned ? '(focus) ' : ''}${goal.title}`,
     deadlineLabel(goal, now),
-    p.kind !== 'binary' ? `${p.done}/${p.total}${goal.unit ? ` ${goal.unit}` : ''}` : null,
+    p.kind === 'weekly' ? `repeats ${p.total}x a week, kept ${p.done} this week` : p.kind !== 'binary' ? `${p.done}/${p.total}${goal.unit ? ` ${goal.unit}` : ''}` : null,
     `${a.weekCount} thing${a.weekCount === 1 ? '' : 's'} done for it this week${a.weekMinutes ? ` (${a.weekMinutes} focus min)` : ''}`,
     paceLabel(getGoalPace(goal, now)),
     lastMovedLabel(a).toLowerCase(),
@@ -388,10 +506,11 @@ export const addMilestone = (goal, text, now = Date.now()) => patchGoal(goal, {
   milestones: [...(goal.milestones || []), { id: `m_${now}`, text, completed: false }],
 }, now);
 
-/** Records (or clears) a manual "I moved this today" for dateKey. */
-export const setGoalCheckin = (goal, dateKey, on, now = Date.now()) => {
+/** Records a manual "I moved this today" for dateKey, `null` clears it, and `false` clears it too unless `keepNo` (asked, and the answer was no). */
+export const setGoalCheckin = (goal, dateKey, on, now = Date.now(), { keepNo = false } = {}) => {
   const checkins = { ...(goal.checkins || {}) };
   if (on) checkins[dateKey] = now;
+  else if (on === false && keepNo) checkins[dateKey] = false;
   else delete checkins[dateKey];
   return { ...goal, checkins, updatedAt: now };
 };
@@ -403,12 +522,41 @@ export const pushDeadline = (goal, days, now) => {
   return { ...goal, deadline: shiftKey(base, days), updatedAt: now.getTime() };
 };
 
+/** 1-7, or null for a goal you reach once. */
+export const cleanWeeklyTarget = (n) => {
+  const v = Math.round(Number(n));
+  return v >= 1 && v <= 7 ? v : null;
+};
+
+/** "5 days a week", "Every day". */
+export const weeklyLabel = (n) => (n >= 7 ? 'Every day' : `${n} day${n === 1 ? '' : 's'} a week`);
+
+const NUMBER_WORDS = { once: 1, one: 1, twice: 2, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
+
+/**
+ * What a typed goal already says: "Ready for bed by 9:45, 5 nights a week" repeats 5
+ * times, and one that names a tag uses it. { weeklyTarget, tag }, null where it says nothing.
+ * `tags` are the names that are free to use.
+ */
+export const readGoalTitle = (title, tags = []) => {
+  const text = ` ${String(title || '').toLowerCase()} `;
+  const times = /\b(\d|once|twice|one|two|three|four|five|six|seven)\s*(?:x|times?|days?|nights?|mornings?|evenings?)?\s*(?:a|per|each|every|\/)\s*week\b/.exec(text);
+  const daily = /\b(?:every\s*(?:single\s*)?(?:day|night|morning|evening)|everyday|daily|nightly)\b/.test(text);
+  const weeklyTarget = times ? cleanWeeklyTarget(NUMBER_WORDS[times[1]] ?? times[1]) : daily ? 7 : null;
+  const named = [...tags].sort((a, b) => b.length - a.length)
+    .find((name) => new RegExp(`(^|[^\\p{L}\\p{N}])${name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'u').test(text));
+  return { weeklyTarget, tag: named || null };
+};
+
 /** A new goal from the quick add. */
-export const makeGoal = ({ title, deadline = null, pinned = false, now = Date.now() }) => normalizeGoal({
+export const makeGoal = ({ title, deadline = null, pinned = false, tag = null, weeklyTarget = null, now = Date.now() }) => normalizeGoal({
   id: `goal_${now}`,
   title: String(title || '').trim(),
   deadline,
   pinned,
+  tag: cleanTagName(tag) || null,
+  ...(cleanTagName(tag) ? { tagSince: now } : {}),
+  weeklyTarget: cleanWeeklyTarget(weeklyTarget),
   notes: '',
   completed: false,
   createdAt: now,

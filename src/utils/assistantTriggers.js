@@ -10,7 +10,7 @@
 
 import { computeDailyScore, computeStreak, isLogFilled, shiftDateKey, STREAK_THRESHOLD } from './scoreUtils';
 import { getHabitStreak } from './habitUtils';
-import { getFocusGoals, getGoalActivity, QUIET_GOAL_DAYS } from './goalUtils';
+import { getFocusGoals, getGoalActivity, quietAfterDays } from './goalUtils';
 import { getResetDue } from './weeklyReset';
 
 export const EMPTY_CHECKINS = { morning: null, evening: null, weekly: null, nudges: {} };
@@ -114,10 +114,10 @@ export const computeNudges = (now, state, checkins) => {
     });
   }
 
-  // A focus goal nothing has moved in QUIET_GOAL_DAYS: same "quiet" rule as the Goals page.
+  // A focus goal nothing has moved for a while (quietAfterDays): same "quiet" rule as the Goals page.
   getFocusGoals(state.goals).forEach((g) => {
     const { daysQuiet } = getGoalActivity(g, state, now);
-    if (daysQuiet >= QUIET_GOAL_DAYS) {
+    if (daysQuiet >= quietAfterDays(g)) {
       nudges.push({
         id: `goal_${g.id}`,
         goalId: g.id,

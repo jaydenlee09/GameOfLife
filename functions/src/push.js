@@ -6,7 +6,7 @@
 import { decidePushes, markPushesSent, withPushDefaults, MORNING_PUSH_PROMPT, splitMorningBrief } from '../../src/utils/pushSchedule';
 import { runAssistantTurn } from '../../src/utils/assistantUtils';
 import { TOOL_DECLARATIONS, getTool } from '../../src/utils/assistantTools';
-import { normalizeGoal } from '../../src/utils/goalUtils';
+import { normalizeGoal, syncTagGoals } from '../../src/utils/goalUtils';
 import { buildWidgetSnapshot } from '../../src/utils/widgetSnapshot';
 
 // App data each tick needs, keyed by the state name the shared utils expect.
@@ -63,6 +63,7 @@ const loadState = async (db, uid) => {
   state.user = { name: 'you', level: 1, xp: 0, stats: {}, ...state.user };
   // Same load-time migration as App (old week/month/year goals get a deadline).
   state.goals = (state.goals || []).map(normalizeGoal);
+  state.todos = syncTagGoals(state.todos, state.goals); // tasks added outside the app get their tag's goal
   return state;
 };
 

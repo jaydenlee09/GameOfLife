@@ -172,13 +172,14 @@ const TaskDetail = ({
             aria-label="Goal this task moves forward"
             onChange={(e) => {
               const picked = goalOptions.find((g) => String(g.id) === e.target.value);
-              onPatch({ goalId: picked ? picked.id : null, goalPeriodKey: null });
+              // Your own pick wins over the tag's goal, including "No goal".
+              onPatch({ goalId: picked ? picked.id : null, goalVia: 'manual', goalPeriodKey: null });
             }}
           >
             <option value="">No goal</option>
             {goalOptions.map((g) => <option key={g.id} value={String(g.id)}>{g.title}</option>)}
           </select>
-          {goal && <p className="tk-field-note tk-field-note--sub">Finishing this counts toward the goal.</p>}
+          {goal && <p className="tk-field-note tk-field-note--sub">{task.goalVia === 'tag' ? `Linked by its ${goal.tag || 'goal'} tag. ` : ''}Finishing this counts toward the goal.</p>}
         </section>
       )}
 

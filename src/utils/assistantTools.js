@@ -25,11 +25,11 @@ import {
 } from './scoreUtils';
 import { getHabitStreak, setHabitDay } from './habitUtils';
 import { makeActivityEvent, addActivityEvent } from './xpUtils';
-import { getGoalProgress, getGoalActivity, getGoalStatus, getGoalPace, paceLabel, daysLeft, makeGoal } from './goalUtils';
+import { getGoalProgress, getGoalActivity, getGoalStatus, getGoalPace, paceLabel, daysLeft, makeGoal, goalForTag, setGoalTag, cleanWeeklyTarget, blockGoalId, withBlockGoal } from './goalUtils';
 import { ACHIEVEMENTS } from './achievementsMeta';
 import { CATEGORY_IDS, CATEGORY_GUIDE, aiCategoryFields, isHexColor } from './blockCategories';
 import { carriedDays, isTop } from './taskUtils';
-import { tagsOf, resolveTags, knownTags, TAGS_PER_TASK } from './taskTags';
+import { tagsOf, resolveTags, knownTags, canonicalTag, TAGS_PER_TASK } from './taskTags';
 import { describeMorning } from './morningJournal';
 
 // How the user said a no-phone block went, when it wasn't simply done ("partly", "skipped: Distracted").
@@ -55,6 +55,7 @@ const describeBlock = (ev, todos, nowMs = Date.now()) => {
     time: `${fmtTime(ev.startHour, ev.startMin)}-${fmtTime(ev.endHour, ev.endMin)}`,
     title: ev.title,
     recurrence: ev.recurrence || 'none',
+    ...(blockGoalId(ev) != null ? { goalId: String(blockGoalId(ev)) } : {}),
     ...(ev._instanceDate ? {
       status,
       ...(outcome?.reason ? { skipReason: outcome.reason } : {}),
@@ -157,6 +158,14 @@ const findGoal = (state, goalId) => {
   const goal = (state.goals || []).find((g) => sameId(g.id, goalId));
   if (!goal) throw new Error(`No goal with id ${goalId}. Call get_goals for current ids.`);
   return goal;
+};
+
+/** The tag a goal should use, in its existing spelling. Throws when another open goal already has it. */
+const resolveGoalTag = (state, raw, ownId = null) => {
+  const tag = canonicalTag(toTrimmedString(raw), state.user?.taskTags, state.todos) || null;
+  const owner = tag ? goalForTag(state.goals, tag) : null;
+  if (owner && !sameId(owner.id, ownId)) throw new Error(`The tag "${tag}" already feeds the goal "${owner.title}". Use another tag, or link tasks with goalId.`);
+  return tag;
 };
 
 /**
@@ -358,13 +367,15 @@ const READ_TOOLS = [
         goals: (state.goals || [])
           .filter((g) => args?.include_completed || !g.completed)
           .map((g) => {
-            const progress = getGoalProgress(g);
             const activity = getGoalActivity(g, state, now);
+            const progress = getGoalProgress(g, activity);
             const left = daysLeft(g, now);
             return {
               id: String(g.id),
               title: g.title,
               deadline: g.deadline || null,
+              ...(g.tag ? { tag: g.tag } : {}),
+              ...(g.weeklyTarget ? { weeklyTarget: g.weeklyTarget } : {}),
               ...(left != null && !g.completed ? { daysLeft: left } : {}),
               status: getGoalStatus(g, activity, now),
               pinned: !!g.pinned,
@@ -624,6 +635,7 @@ const AUTO_TOOLS = [
       recurrenceDays: WEEKDAYS,
       notes: S('Optional notes shown on hover.'),
       category: E(CATEGORY_IDS, `What area of life the block is; it sets the block's color. ${CATEGORY_GUIDE}.`),
+      goalId: S('Optional id of the goal this block moves forward (get_goals). Doing the block then counts as progress. Set it whenever the block clearly serves one of their goals.'),
       task_ids: ARR(S('Task id from get_tasks.'), `Optional existing tasks to link: they show as a checklist inside the block. ${TASK_IDS_HINT}`),
     }, ['title', 'date', 'startTime', 'endTime']),
     prepare: (args, { state }) => {
@@ -634,6 +646,7 @@ const AUTO_TOOLS = [
       const times = normalizeTimeRange(args?.startTime, args?.endTime);
       const recurrence = VALID_RECURRENCE.includes(args?.recurrence) ? args.recurrence : 'none';
       const linked = findTasks(state, Array.isArray(args?.task_ids) ? args.task_ids : []);
+      const goal = has(args, 'goalId') && toTrimmedString(String(args.goalId)) ? findGoal(state, args.goalId) : null;
       const item = withLinkedTasks({
         id: makeNumericId(),
         title,
@@ -649,12 +662,13 @@ const AUTO_TOOLS = [
         completed: false,
         completedDates: [],
         ...aiCategoryFields(args?.category),
+        ...(goal ? { goalId: goal.id } : {}),
       }, linked);
       const repeat = recurrence === 'none' ? '' : `, repeats ${recurrence}`;
       return {
         op: { collection: 'calendarEvents', kind: 'insert', item },
         inverse: { collection: 'calendarEvents', kind: 'remove', id: item.id },
-        label: `Scheduled "${title}" ${date} ${fmtTime(times.startHour, times.startMin)}-${fmtTime(times.endHour, times.endMin)}${repeat}${linked.length ? `, linked to ${linked.length} task${linked.length === 1 ? '' : 's'}` : ''}`,
+        label: `Scheduled "${title}" ${date} ${fmtTime(times.startHour, times.startMin)}-${fmtTime(times.endHour, times.endMin)}${repeat}${linked.length ? `, linked to ${linked.length} task${linked.length === 1 ? '' : 's'}` : ''}${goal ? `, for "${goal.title}"` : ''}`,
         result: { eventId: String(item.id), ...(linked.length ? { linkedTasks: linked.map((t) => ({ taskId: String(t.id), text: t.text })) } : {}) },
       };
     },
@@ -734,6 +748,8 @@ const AUTO_TOOLS = [
       title: S('The goal, short and specific, in their words.'),
       deadline: S('Optional YYYY-MM-DD it should be done by. Omit for no deadline.'),
       pinned: B('Pin it as a focus goal (default false).'),
+      tag: S('Optional task tag (get_tasks allTags) that feeds it: every task with that tag counts as progress. One open goal per tag.'),
+      weeklyTarget: I('Only for a repeating goal ("read 5 nights a week"): days per week, 1-7. Omit for something reached once.'),
     }, ['title']),
     prepare: (args, { state }) => {
       const title = toTrimmedString(args?.title).slice(0, 140);
@@ -743,12 +759,13 @@ const AUTO_TOOLS = [
       if ((state.goals || []).some((g) => !g.completed && g.title.trim().toLowerCase() === title.toLowerCase())) {
         throw new Error('A goal with that title already exists. Call get_goals.');
       }
-      const goal = makeGoal({ title, deadline, pinned: args?.pinned === true });
+      const tag = resolveGoalTag(state, args?.tag);
+      const goal = makeGoal({ title, deadline, pinned: args?.pinned === true, tag, weeklyTarget: args?.weeklyTarget });
       goal.id = makeId('goal');
       return {
         op: { collection: 'goals', kind: 'insert', item: goal },
         inverse: { collection: 'goals', kind: 'remove', id: goal.id },
-        label: `Created goal "${title}"${deadline ? ` (by ${deadline})` : ''}`,
+        label: `Created goal "${title}"${deadline ? ` (by ${deadline})` : ''}${goal.weeklyTarget ? `, ${goal.weeklyTarget}x a week` : ''}${tag ? `, tag ${tag}` : ''}`,
         result: { goalId: goal.id },
       };
     },
@@ -861,13 +878,14 @@ const CONFIRM_TOOLS = [
   },
   {
     name: 'update_calendar_event',
-    description: "Edit a time block's title, notes, times, color or linked tasks. Only the fields you pass change; to change its day use move_calendar_event. On a recurring block the change applies to the whole series. Needs the user's approval. Returns the updated block.",
+    description: "Edit a time block's title, notes, times, color, goal or linked tasks. Only the fields you pass change; to change its day use move_calendar_event. On a recurring block the change applies to the whole series. Needs the user's approval. Returns the updated block.",
     parameters: OBJ({
       eventId: S('eventId from get_calendar.'),
       title: S('New title.'),
       notes: S('New notes (replaces the old ones; an empty string clears them).'),
       startTime: S('New start HH:MM 24h. The end stays where it is unless endTime is passed too.'),
       endTime: S('New end HH:MM 24h. The start stays where it is unless startTime is passed too.'),
+      goalId: S('Id of the goal this block moves forward (get_goals), or "none" to unlink it.'),
       color: S('New color as hex like #38bdf8, or "none" to go back to its category color.'),
       task_ids: ARR(S('Task id from get_tasks.'), `The full list of tasks linked to the block (replaces the old one; [] unlinks them all). ${TASK_IDS_HINT}`),
     }, ['eventId']),
@@ -913,6 +931,16 @@ const CONFIRM_TOOLS = [
         } else if (color !== event.color?.toLowerCase()) {
           fields.color = color;
           changes.push(`color ${color}`);
+        }
+      }
+      if (has(args, 'goalId')) {
+        const raw = toTrimmedString(String(args.goalId));
+        const goal = !raw || raw.toLowerCase() === 'none' ? null : findGoal(state, raw);
+        if (String(blockGoalId(event) ?? '') !== String(goal?.id ?? '')) {
+          const next = withBlockGoal(event, goal?.id ?? null);
+          if (goal) fields.goalId = goal.id; else if (event.goalId != null) unset.push('goalId');
+          if (next.plan !== event.plan) fields.plan = next.plan;
+          changes.push(goal ? `for goal "${goal.title}"` : 'unlink its goal');
         }
       }
       const ops = [];
@@ -1007,7 +1035,7 @@ const CONFIRM_TOOLS = [
   },
   {
     name: 'update_goal',
-    description: 'Edit a goal: title, deadline, WOOP obstacle, if-then plan, or pinned. Needs the user\'s approval.',
+    description: 'Edit a goal: title, deadline, tag, weekly target, WOOP obstacle, if-then plan, or pinned. Needs the user\'s approval.',
     parameters: OBJ({
       goalId: S('Goal id from get_goals.'),
       title: S('New title.'),
@@ -1015,6 +1043,8 @@ const CONFIRM_TOOLS = [
       obstacle: S('The main inner obstacle (WOOP).'),
       ifThenPlan: S('"If <obstacle>, then I will <action>."'),
       pinned: B('Pin or unpin the goal.'),
+      tag: S('Task tag that feeds it (every task with that tag counts as progress), or "none".'),
+      weeklyTarget: I('Days per week for a repeating goal, 1-7; 0 makes it a goal reached once.'),
     }, ['goalId']),
     prepare: (args, { state }) => {
       const goal = findGoal(state, args?.goalId);
@@ -1029,13 +1059,19 @@ const CONFIRM_TOOLS = [
         if (deadline && !normalizeDateKey(deadline)) throw new Error('deadline must be YYYY-MM-DD or "none".');
         if (deadline !== (goal.deadline || null)) fields.deadline = deadline;
       }
+      if (has(args, 'tag')) {
+        const raw = toTrimmedString(args.tag);
+        const next = setGoalTag(goal, raw.toLowerCase() === 'none' ? null : resolveGoalTag(state, raw, goal.id));
+        if (next !== goal) Object.assign(fields, { tag: next.tag, tagSince: next.tagSince });
+      }
+      if (has(args, 'weeklyTarget') && cleanWeeklyTarget(args.weeklyTarget) !== (goal.weeklyTarget || null)) fields.weeklyTarget = cleanWeeklyTarget(args.weeklyTarget);
       if (typeof args?.pinned === 'boolean' && args.pinned !== !!goal.pinned) fields.pinned = args.pinned;
       if (!Object.keys(fields).length) throw new Error('Nothing to change.');
       fields.updatedAt = Date.now();
       return {
         op: { collection: 'goals', kind: 'patch', id: goal.id, fields },
         inverse: { collection: 'goals', kind: 'patch', id: goal.id, ...patchBack(goal, fields) },
-        label: `Update goal "${goal.title}": ${Object.keys(fields).filter((key) => key !== 'updatedAt').join(', ')}`,
+        label: `Update goal "${goal.title}": ${Object.keys(fields).filter((key) => key !== 'updatedAt' && key !== 'tagSince').join(', ')}`,
       };
     },
   },

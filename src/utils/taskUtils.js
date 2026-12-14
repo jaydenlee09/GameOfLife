@@ -15,6 +15,7 @@ import { taskBlockInstances } from './calendarUtils';
 export const TOP_LIMIT = 3;
 // Finished tasks stay visible ("Done today") for a week, then get pruned.
 export const DONE_KEEP_DAYS = 7;
+export const GOAL_HISTORY_DAYS = 30;
 
 export const XP_BY_TIMEFRAME = {
   today: 20,
@@ -172,10 +173,18 @@ export const todayQueue = (todos, today = getLocalDateKey(0)) => {
   return [...b.top, ...b.carried, ...b.today];
 };
 
-/** Drop finished non-goal tasks older than DONE_KEEP_DAYS (goal progress counts its own). */
-export const pruneDoneTasks = (todos, today = getLocalDateKey(0)) => {
+/**
+ * Drop finished non-goal tasks older than DONE_KEEP_DAYS (goal progress counts its own).
+ * Tasks a goal got through its tag go too once that goal has been done for GOAL_HISTORY_DAYS,
+ * since a busy tag would otherwise pile them up for good.
+ */
+export const pruneDoneTasks = (todos, today = getLocalDateKey(0), goals = []) => {
   const cutoff = shiftDateKey(today, -DONE_KEEP_DAYS);
-  const next = todos.filter((t) => !(t.completed && t.goalId == null && (!t.completedAt || dateKeyOf(t.completedAt) < cutoff)));
+  const goalCutoff = shiftDateKey(today, -GOAL_HISTORY_DAYS);
+  const longDone = new Set(goals.filter((g) => g.completed && g.completedAt && dateKeyOf(g.completedAt) < goalCutoff).map((g) => String(g.id)));
+  const next = todos.filter((t) => !(t.completed
+    && (t.goalId == null || (t.goalVia === 'tag' && longDone.has(String(t.goalId))))
+    && (!t.completedAt || dateKeyOf(t.completedAt) < cutoff)));
   return next.length === todos.length ? todos : next;
 };
 

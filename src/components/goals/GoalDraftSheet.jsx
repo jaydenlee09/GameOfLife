@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Loader2, Plus, RotateCcw, Flame, ListChecks, Flag, ShieldAlert } from 'lucide-react';
 import DeadlineChips from './DeadlineChips';
+import { GoalTagChip, GoalRepeatChip } from './GoalChips';
 import { HOURS_PER_WEEK } from '../../utils/goalCoach';
 
 /**
  * "Shape with AI": a rough goal + two optional chips → My Assistant drafts the
  * whole goal → every part is editable here, and nothing is saved until Create.
  */
-export default function GoalDraftSheet({ initialText = '', now, onDraft, onCreate, onClose }) {
+export default function GoalDraftSheet({ initialText = '', now, tagProps, onDraft, onCreate, onClose }) {
   const [phase, setPhase] = useState('input'); // input | loading | edit
   const [text, setText] = useState(initialText);
   const [hours, setHours] = useState(null);
@@ -39,6 +40,7 @@ export default function GoalDraftSheet({ initialText = '', now, onDraft, onCreat
   };
 
   const isNumber = draft?.measure?.kind === 'number';
+  const isWeekly = draft?.measure?.kind === 'weekly';
 
   return (
     <div className="gp-modal-overlay" onClick={onClose}>
@@ -93,7 +95,19 @@ export default function GoalDraftSheet({ initialText = '', now, onDraft, onCreat
               <DeadlineChips value={draft.deadline} onChange={(v) => set('deadline', v)} now={now} />
             </div>
 
-            {isNumber ? (
+            <div className="gp-field-group">
+              <span className="gp-label">Tag <span className="gp-label-hint">(tasks with it count toward this goal)</span></span>
+              <div className="gp-chips"><GoalTagChip {...tagProps} value={draft.tag} onChange={(tag) => set('tag', tag)} /></div>
+            </div>
+
+            {isWeekly ? (
+              <div className="gp-field-group">
+                <span className="gp-label">Keep it</span>
+                <div className="gp-chips">
+                  <GoalRepeatChip value={draft.measure.target} onChange={(n) => set('measure', n ? { kind: 'weekly', target: n } : { kind: 'milestones' })} />
+                </div>
+              </div>
+            ) : isNumber ? (
               <div className="gp-field-group">
                 <span className="gp-label">Measured by</span>
                 <div className="gp-numeric-inputs">

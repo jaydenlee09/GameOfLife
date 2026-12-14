@@ -13,8 +13,10 @@
 import {
   describeGoal, getGoalActivity, getGoalPace, getGoalProgress, getActiveGoals, getFocusGoals,
   goalDateKey, makeGoal, patchGoal, addMilestone, paceLabel,
+  goalForTag, cleanWeeklyTarget,
 } from './goalUtils';
 import { makeTask } from './taskUtils';
+import { knownTags, tagKey } from './taskTags';
 import { computeFreeGaps, planToEvents } from './dayPlanner';
 
 const STR = (description) => ({ type: 'STRING', description });
@@ -113,18 +115,19 @@ export const DRAFT_SCHEMA = {
     title: STR('The goal, specific and measurable, in their voice. Max 70 characters. E.g. "Run a sub-25 minute 5k".'),
     deadline: STR('A realistic finish date, YYYY-MM-DD, after today. Use their own timing if they gave one.'),
     why: STR('One sentence on why this matters to them, tied to their North Star if it genuinely fits. Max 25 words.'),
-    measureKind: ENUM(['number', 'milestones'], 'number when progress is one countable quantity (miles, books, dollars, kg); milestones otherwise.'),
-    target: INT('For number: the target amount. Omit for milestones.'),
+    measureKind: ENUM(['number', 'milestones', 'weekly'], 'number when progress is one countable quantity (miles, books, dollars, kg); weekly when it is a routine to keep every week (bed by 9:45, meditate, work out); milestones otherwise.'),
+    target: INT('For number: the target amount. For weekly: days per week, 1-7. Omit for milestones.'),
     unit: STR('For number: the unit, plural, lowercase (miles, books). Omit for milestones.'),
-    milestones: ARR(STR('A milestone: a checkable result, not an activity. Max 70 characters.'), 'For milestones: 3-6 in order. The first must be doable this week within their time budget. Empty for number.'),
+    milestones: ARR(STR('A milestone: a checkable result, not an activity. Max 70 characters.'), 'For milestones: 3-6 in order. The first must be doable this week within their time budget. Empty for number and weekly.'),
     tasks: ARR(STR('A concrete task for THIS week, starting with a verb. Max 80 characters.'), '1-2 tasks that start the goal this week. Not copies of milestones.'),
     habitExistingId: STR('Id of one of their existing habits that directly drives this goal, if any. Omit otherwise.'),
     habitNewName: STR('Only if no existing habit fits and a small DAILY habit would drive this goal: its name, max 30 characters (e.g. "Read 10 pages"). Omit otherwise.'),
+    tag: STR('The one tag from freeTags whose tasks drive this goal, spelled exactly the same. Omit when none clearly fits.'),
     obstacle: STR('The inner obstacle most likely to stop them (a feeling, habit or excuse, not bad luck). Max 20 words.'),
     ifThenPlan: STR('"If <obstacle shows up>, then I will <specific action>." Max 25 words.'),
   },
   required: ['title', 'deadline', 'why', 'measureKind', 'milestones', 'tasks', 'obstacle', 'ifThenPlan'],
-  propertyOrdering: ['title', 'deadline', 'why', 'measureKind', 'target', 'unit', 'milestones', 'tasks', 'habitExistingId', 'habitNewName', 'obstacle', 'ifThenPlan'],
+  propertyOrdering: ['title', 'deadline', 'why', 'measureKind', 'target', 'unit', 'milestones', 'tasks', 'habitExistingId', 'habitNewName', 'tag', 'obstacle', 'ifThenPlan'],
 };
 
 export const buildDraftSystemPrompt = (name) => `You are ${name}'s goal coach inside their self-improvement app "APEX". They typed a rough goal. Turn it into a goal they can start this week, so they don't have to do the planning themselves.
@@ -135,6 +138,7 @@ RULES:
 - Milestones are results in order, roughly evenly spaced to the deadline. The first one must fit in this week.
 - This week's tasks are the very first actions, small enough to finish in one sitting.
 - Prefer one of their existing habits (by id) over a new one, and only suggest a habit if doing it daily clearly drives the goal.
+- A weekly goal is ticked on its own each day, so it needs no habit.
 - The obstacle is inner (Oettingen's WOOP): what in them is most likely to get in the way. The if-then plan names the trigger and the exact response.
 - If they described where they're starting from, build on it.
 ${COACH_VOICE}`;
@@ -146,22 +150,28 @@ export const buildDraftContext = (state, { text, hoursPerWeek = null, startingPo
   ...(startingPoint?.trim() ? { startingPoint: toText(startingPoint, 200) } : {}),
   otherGoals: getActiveGoals(state.goals).slice(0, 6).map((g) => g.title),
   habits: (state.habits || []).map((h) => ({ id: String(h.id), name: habitName(h) })),
+  freeTags: freeTags(state),
 });
 
+/** Names of the task tags no open goal uses yet. */
+export const freeTags = (state) => knownTags(state.user?.taskTags, state.todos).map((t) => t.name).filter((name) => !goalForTag(state.goals, name));
+
 /** The model's draft, validated into what the draft editor shows. */
-export const normalizeDraft = (raw, { text, habits = [], now = new Date() }) => {
+export const normalizeDraft = (raw, { text, habits = [], tags = [], now = new Date() }) => {
   const data = parse(raw);
   const title = toText(data.title, 90) || toText(text, 90);
   if (!title) throw new Error('The draft came back empty. Try again.');
   const target = Number.isFinite(Number(data.target)) ? Math.round(Number(data.target)) : 0;
   const isNumber = data.measureKind === 'number' && target > 0;
-  const milestones = isNumber ? [] : uniqueTexts(data.milestones, MAX_MILESTONES, 90);
+  const isWeekly = data.measureKind === 'weekly' && cleanWeeklyTarget(target) != null;
+  const milestones = isNumber || isWeekly ? [] : uniqueTexts(data.milestones, MAX_MILESTONES, 90);
 
   let habit = null;
   const existing = habits.find((h) => String(h.id) === String(data.habitExistingId));
   const newName = toText(data.habitNewName, 40);
   const sameName = newName && habits.find((h) => habitName(h).trim().toLowerCase() === newName.toLowerCase());
-  if (existing) habit = { existingId: existing.id, name: habitName(existing) };
+  if (isWeekly) habit = null;
+  else if (existing) habit = { existingId: existing.id, name: habitName(existing) };
   else if (sameName) habit = { existingId: sameName.id, name: habitName(sameName) };
   else if (newName) habit = { newName };
 
@@ -169,7 +179,8 @@ export const normalizeDraft = (raw, { text, habits = [], now = new Date() }) => 
     title,
     deadline: futureDate(data.deadline, now),
     why: toText(data.why, 200),
-    measure: isNumber ? { kind: 'number', target, unit: toText(data.unit, 20).toLowerCase() } : { kind: 'milestones' },
+    measure: isNumber ? { kind: 'number', target, unit: toText(data.unit, 20).toLowerCase() } : isWeekly ? { kind: 'weekly', target } : { kind: 'milestones' },
+    tag: tags.find((t) => tagKey(t) === tagKey(data.tag)) || null,
     milestones,
     tasks: uniqueTexts(data.tasks, MAX_TASKS, 120),
     habit,
@@ -185,7 +196,7 @@ export const generateGoalDraft = async ({ state, input, generate, now = new Date
     context: buildDraftContext(state, input, now),
     schema: DRAFT_SCHEMA,
   });
-  return normalizeDraft(raw, { text: input.text, habits: state.habits || [], now });
+  return normalizeDraft(raw, { text: input.text, habits: state.habits || [], tags: freeTags(state), now });
 };
 
 /**
@@ -194,7 +205,10 @@ export const generateGoalDraft = async ({ state, input, generate, now = new Date
  * are the editor's toggles.
  */
 export const draftToRecords = (draft, { includeTasks = true, includeHabit = true, now = Date.now() } = {}) => {
-  let goal = makeGoal({ title: draft.title, deadline: draft.deadline || null, now });
+  let goal = makeGoal({
+    title: draft.title, deadline: draft.deadline || null, tag: draft.tag,
+    weeklyTarget: draft.measure?.kind === 'weekly' ? draft.measure.target : null, now,
+  });
   goal = patchGoal(goal, {
     notes: draft.why || '',
     obstacle: draft.obstacle || '',
@@ -203,7 +217,7 @@ export const draftToRecords = (draft, { includeTasks = true, includeHabit = true
       ? { targetValue: draft.measure.target, unit: draft.measure.unit || '', currentValue: 0 }
       : {}),
   }, now);
-  (draft.measure?.kind === 'number' ? [] : draft.milestones || []).forEach((text, i) => {
+  (draft.measure?.kind !== 'milestones' ? [] : draft.milestones || []).forEach((text, i) => {
     goal = addMilestone(goal, text, now + i + 1);
   });
   const tasks = includeTasks
@@ -332,7 +346,7 @@ export const buildRecalibrateContext = (state, now = new Date()) => ({
       openMilestones: (g.milestones || []).filter((m) => !m.completed).map((m) => ({ id: String(m.id), text: m.text })),
       last7Days: { thingsDone: a.weekCount, focusMinutes: a.weekMinutes },
       pace: paceLabel(pace),
-      progress: `${Math.round(getGoalProgress(g).ratio * 100)}%`,
+      progress: `${Math.round(getGoalProgress(g, a).ratio * 100)}%`,
     };
   }),
 });

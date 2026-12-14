@@ -7,16 +7,18 @@ import {
 import NorthStarCard from './NorthStarCard';
 import DeadlineChips from './goals/DeadlineChips';
 import GoalDraftSheet from './goals/GoalDraftSheet';
+import { GoalTagChip, GoalRepeatChip } from './goals/GoalChips';
 import {
   getGoalProgress, getGoalActivity, getGoalStatus, getFocusGoals, getNextStep, deadlineLabel,
-  lastMovedLabel, deadlinePresets, toggleMilestone, toggleGoalCompleted, goalCompletionXp,
+  lastMovedLabel, toggleMilestone, toggleGoalCompleted, readGoalTitle, weeklyLabel, setGoalTag, cleanWeeklyTarget,
   setGoalCheckin, pushDeadline, makeGoal, patchGoal, addMilestone, goalDateKey, getGoalPace, shortDay,
   MILESTONE_XP, FOCUS_GOAL_LIMIT,
 } from '../utils/goalUtils';
-import { draftToRecords, scheduleStep } from '../utils/goalCoach';
+import { draftToRecords, scheduleStep, freeTags } from '../utils/goalCoach';
 import { hasAssistantApiKey } from '../utils/assistantUtils';
 import { makeTask } from '../utils/taskUtils';
 import { getHabitStreak } from '../utils/habitUtils';
+import { knownTags, tagKey } from '../utils/taskTags';
 
 const STATUS_LABEL = { 'on-track': 'Moving', quiet: 'Quiet', behind: 'Behind pace', overdue: 'Overdue', done: 'Done' };
 const PACE_BADGE = { behind: 'Behind pace', 'on-pace': 'On pace', ahead: 'Ahead of pace' };
@@ -35,15 +37,23 @@ const EVENT_META = {
 
 // ─── Quick add ───────────────────────────────────────────────────────────────
 
-function GoalQuickAdd({ onAdd, onShape, now, autoFocus }) {
+// One line is enough: the title sets the tag and the weekly count when it says them
+// ("5 nights a week"), until you pick one yourself (undefined = follow the title).
+function GoalQuickAdd({ onAdd, onShape, now, autoFocus, tagProps, openTags }) {
   const [title, setTitle] = useState('');
-  const [deadline, setDeadline] = useState(() => deadlinePresets(now)[0].key);
+  const [deadline, setDeadline] = useState(null);
+  const [tagPick, setTagPick] = useState(undefined);
+  const [repeatPick, setRepeatPick] = useState(undefined);
+  const read = readGoalTitle(title, openTags);
+  const tag = tagPick === undefined ? read.tag : tagPick;
+  const weeklyTarget = repeatPick === undefined ? read.weeklyTarget : repeatPick;
+  const clear = () => { setTitle(''); setDeadline(null); setTagPick(undefined); setRepeatPick(undefined); };
 
   const submit = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
-    onAdd(title.trim(), deadline);
-    setTitle('');
+    onAdd({ title: title.trim(), deadline, tag, weeklyTarget });
+    clear();
   };
 
   return (
@@ -60,21 +70,30 @@ function GoalQuickAdd({ onAdd, onShape, now, autoFocus }) {
           maxLength={140}
           autoFocus={autoFocus}
         />
-        <button type="button" className="gp-shape-btn" onClick={() => { onShape(title.trim()); setTitle(''); }} title="Let My Assistant plan it: milestones, first tasks, habit, obstacle plan">
+        <button type="button" className="gp-shape-btn" onClick={() => { onShape(title.trim()); clear(); }} title="Let My Assistant plan it: milestones, first tasks, habit, obstacle plan">
           <Sparkles size={14} /> <span>Shape with AI</span>
         </button>
         <button type="submit" className="gp-add-submit" disabled={!title.trim()} aria-label="Add goal">
           <ArrowUp size={16} strokeWidth={2.6} />
         </button>
       </div>
-      <DeadlineChips value={deadline} onChange={setDeadline} now={now} />
+      <div className="gp-chips">
+        <GoalTagChip {...tagProps} value={tag} onChange={setTagPick} />
+        <GoalRepeatChip value={weeklyTarget} onChange={setRepeatPick} />
+        <span className="gp-chips-sep" aria-hidden="true" />
+        <DeadlineChips value={deadline} onChange={setDeadline} now={now} />
+      </div>
+      {tag && <p className="gp-add-hint">Every {tag} task you finish from now on counts toward this goal.</p>}
     </form>
   );
 }
 
 // ─── Edit modal ──────────────────────────────────────────────────────────────
 
-function GoalEditModal({ goal, now, onClose, onSave }) {
+function GoalEditModal({ goal, now, onClose, onSave, tagProps }) {
+  const [tag, setTag] = useState(goal.tag || null);
+  const [weeklyTarget, setWeeklyTarget] = useState(goal.weeklyTarget || null);
+  const [showMore, setShowMore] = useState(goal.targetValue != null || !!(goal.obstacle?.trim() || goal.ifThenPlan?.trim() || goal.notes?.trim()));
   const [title, setTitle] = useState(goal.title || '');
   const [deadline, setDeadline] = useState(goal.deadline || null);
   const [trackNumeric, setTrackNumeric] = useState(goal.targetValue != null);
@@ -91,8 +110,10 @@ function GoalEditModal({ goal, now, onClose, onSave }) {
     onSave({
       title: title.trim(),
       deadline,
-      targetValue: trackNumeric && targetValue !== '' && Number(targetValue) > 0 ? Number(targetValue) : null,
-      unit: trackNumeric ? unit.trim() : '',
+      tag,
+      weeklyTarget,
+      targetValue: !weeklyTarget && trackNumeric && targetValue !== '' && Number(targetValue) > 0 ? Number(targetValue) : null,
+      unit: !weeklyTarget && trackNumeric ? unit.trim() : '',
       obstacle: obstacle.trim(),
       ifThenPlan: ifThenPlan.trim(),
       notes,
@@ -118,6 +139,19 @@ function GoalEditModal({ goal, now, onClose, onSave }) {
           </div>
 
           <div className="gp-field-group">
+            <span className="gp-label">Tag and rhythm <span className="gp-label-hint">(tasks with the tag count toward it)</span></span>
+            <div className="gp-chips">
+              <GoalTagChip {...tagProps} ownId={goal.id} value={tag} onChange={setTag} />
+              <GoalRepeatChip value={weeklyTarget} onChange={setWeeklyTarget} />
+            </div>
+          </div>
+
+          <button type="button" className="gp-woop-toggle" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore}>
+            {showMore ? '− Less' : '+ More'} <span className="gp-label-hint">(number, obstacle plan, notes)</span>
+          </button>
+
+          {showMore && <>
+          {!weeklyTarget && <div className="gp-field-group">
             <label className="gp-field-checkbox-label">
               <input type="checkbox" checked={trackNumeric} onChange={(e) => setTrackNumeric(e.target.checked)} />
               Track a number <span className="gp-label-hint">(e.g. run 50 miles)</span>
@@ -130,7 +164,7 @@ function GoalEditModal({ goal, now, onClose, onSave }) {
                   onChange={(e) => setUnit(e.target.value)} placeholder="Unit (miles, books…)" />
               </div>
             )}
-          </div>
+          </div>}
 
           <div className="gp-field-group">
             <button type="button" className="gp-woop-toggle" onClick={() => setShowWoop((v) => !v)}>
@@ -156,6 +190,7 @@ function GoalEditModal({ goal, now, onClose, onSave }) {
             <span className="gp-label">Notes <span className="gp-label-hint">(optional)</span></span>
             <textarea className="gp-textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </label>
+          </>}
 
           <button type="submit" className="gp-submit-btn" disabled={!title.trim()}>Save</button>
         </form>
@@ -180,11 +215,11 @@ function ActivityStrip({ strip, todayKey }) {
   );
 }
 
-function ProgressBar({ goal }) {
-  const p = getGoalProgress(goal);
+function ProgressBar({ goal, activity }) {
+  const p = getGoalProgress(goal, activity);
   if (p.kind === 'binary') return null;
   const pct = Math.round(p.ratio * 100);
-  const label = p.kind === 'numeric'
+  const label = p.kind === 'weekly' ? `${p.done} of ${p.total} this week` : p.kind === 'numeric'
     ? `${p.done} / ${p.total}${goal.unit ? ` ${goal.unit}` : ''}`
     : `${p.done}/${p.total} milestones`;
   return (
@@ -228,6 +263,9 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
   const linkedHabits = data.habits.filter((h) => String(h.goalId) === String(goal.id));
   const unlinkedHabits = data.habits.filter((h) => h.goalId == null);
   const done = !!goal.completed;
+  const hasMore = (goal.milestones || []).length > 0 || linkedHabits.length > 0 || !!(goal.obstacle?.trim() || goal.ifThenPlan?.trim() || goal.notes?.trim());
+  const [moreOpen, setMoreOpen] = useState(null); // null = open when there's something in it
+  const showMore = moreOpen ?? hasMore;
 
   return (
     <article className={`gp-card gp-card--${status}${expanded ? ' gp-card--open' : ''}`}>
@@ -251,7 +289,9 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
       </div>
 
       <p className="gp-card-meta">
-        <span className={status === 'overdue' ? 'gp-meta-alert' : ''}>{deadlineLabel(goal, now)}</span>
+        {(!goal.weeklyTarget || goal.deadline) && <span className={status === 'overdue' ? 'gp-meta-alert' : ''}>{deadlineLabel(goal, now)}</span>}
+        {goal.weeklyTarget && <>{goal.deadline && <span aria-hidden="true">·</span>}<span>{weeklyLabel(goal.weeklyTarget)}</span></>}
+        {goal.tag && <><span aria-hidden="true">·</span><span className="gp-meta-tag" style={{ '--tag': coach.tagColor(goal.tag) }}>{goal.tag}</span></>}
         {!done && <><span aria-hidden="true">·</span><span className={status === 'quiet' ? 'gp-meta-warn' : ''}>{lastMovedLabel(activity)}</span></>}
         {!done && pace && PACE_BADGE[pace.status] && (
           <span className={`gp-pace gp-pace--${pace.status}`} title={`${Math.round(pace.progress * 100)}% done, ${Math.round(pace.expected * 100)}% of the time gone`}>
@@ -260,7 +300,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
         )}
       </p>
 
-      <ProgressBar goal={goal} />
+      <ProgressBar goal={goal} activity={activity} />
 
       {!done && (
         <div className="gp-week">
@@ -272,7 +312,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
         </div>
       )}
 
-      {!done && (
+      {!done && (!goal.weeklyTarget || next) && (
         <div className="gp-next">
           {next ? (
             <>
@@ -342,6 +382,24 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
           )}
 
           <section className="gp-sub">
+            <h4 className="gp-sub-title">Tasks{goal.tag && !done && <span className="gp-sub-hint">Everything tagged {goal.tag} lands here</span>}</h4>
+            {openTasks.map((t) => (
+              <div key={t.id} className="gp-item">
+                <button type="button" className="gp-check" onClick={() => actions.completeTask(t.id)} aria-label={`Complete ${t.text}`} />
+                <span className="gp-item-text">{t.text}</span>
+              </div>
+            ))}
+            {!done && <InlineAdd placeholder="Add a task for this week…" label="Add task" onAdd={(text) => actions.addTask(goal, text)} />}
+          </section>
+
+          {(hasMore || !done) && (
+            <button type="button" className="gp-more" onClick={() => setMoreOpen(!showMore)} aria-expanded={showMore}>
+              <ChevronDown size={14} className={showMore ? 'gp-rot' : ''} /> {showMore ? 'Less' : 'More: milestones, habits'}
+            </button>
+          )}
+
+          {showMore && <>
+          {!goal.weeklyTarget && <section className="gp-sub">
             <h4 className="gp-sub-title">Milestones</h4>
             {(goal.milestones || []).map((m) => (
               <div key={m.id} className={`gp-item${m.completed ? ' gp-item--done' : ''}`}>
@@ -356,18 +414,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
               </div>
             ))}
             {!done && <InlineAdd placeholder="Add a milestone…" label="Add milestone" onAdd={(text) => actions.addMilestone(goal, text)} />}
-          </section>
-
-          <section className="gp-sub">
-            <h4 className="gp-sub-title">Tasks</h4>
-            {openTasks.map((t) => (
-              <div key={t.id} className="gp-item">
-                <button type="button" className="gp-check" onClick={() => actions.completeTask(t.id)} aria-label={`Complete ${t.text}`} />
-                <span className="gp-item-text">{t.text}</span>
-              </div>
-            ))}
-            {!done && <InlineAdd placeholder="Add a task for this week…" label="Add task" onAdd={(text) => actions.addTask(goal, text)} />}
-          </section>
+          </section>}
 
           {(linkedHabits.length > 0 || (unlinkedHabits.length > 0 && !done)) && (
             <section className="gp-sub">
@@ -397,6 +444,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
             </div>
           )}
           {goal.notes?.trim() && <p className="gp-notes">{goal.notes}</p>}
+          </>}
 
           {activity.events.length > 0 && (
             <section className="gp-sub">
@@ -420,7 +468,9 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
             {!done && !activity.autoMovedToday && (
               <button type="button" className={`gp-btn${goal.checkins?.[todayKey] ? ' gp-btn--on' : ''}`}
                 onClick={() => actions.setCheckin(goal, !goal.checkins?.[todayKey])}>
-                <CircleCheck size={14} /> {goal.checkins?.[todayKey] ? 'Moved it today' : 'I moved it today'}
+                <CircleCheck size={14} /> {goal.weeklyTarget
+                  ? (goal.checkins?.[todayKey] ? 'Kept it today' : 'I kept it today')
+                  : (goal.checkins?.[todayKey] ? 'Moved it today' : 'I moved it today')}
               </button>
             )}
             {status === 'overdue' && (
@@ -444,6 +494,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
 const GoalsPage = ({
   northStar, onSaveNorthStar, goals = [], setGoals, todos = [], setTodos, onLogActivity, habits = [], setHabits,
   pomodoroSessions = [], calendarEvents = [], setCalendarEvents, plannerSettings, onCompleteTask, onStartFocus, coachApi,
+  taskTags, onCreateTag, onSaveGoal, onDropGoal,
 }) => {
   const [expandedId, setExpandedId] = useState(null);
   const [drafting, setDrafting] = useState(null); // the rough text, while the AI draft sheet is open
@@ -471,48 +522,31 @@ const GoalsPage = ({
     return acc;
   }, { count: 0, minutes: 0, quiet: 0 });
 
-  const replace = (goalId, next) => setGoals((prev) => prev.map((g) => (g.id === goalId ? next : g)));
-  const awardGoalXp = (goal) => {
-    const xp = goalCompletionXp(goal);
-    if (xp > 0) onLogActivity?.(xp, { source: 'goal', label: goal.title });
-  };
+  // Saving a goal as completed logs it and opens "What's next?" (App's saveGoal).
+  const replace = (goalId, next) => onSaveGoal({ ...next, id: goalId });
+  const tags = useMemo(() => knownTags(taskTags, todos), [taskTags, todos]);
+  const tagProps = { tags, goals, onCreateTag };
 
   const actions = {
     togglePin: (goal) => replace(goal.id, patchGoal(goal, { pinned: !goal.pinned })),
     toggleComplete: (goal) => {
-      const { goal: updated, shouldAwardXp } = toggleGoalCompleted(goal);
+      const { goal: updated } = toggleGoalCompleted(goal);
       replace(goal.id, updated);
-      if (shouldAwardXp) awardGoalXp(goal);
       if (updated.completed) setExpandedId(null);
     },
     toggleMilestone: (goal, milestoneId) => {
       const { goal: updated, justCompleted, milestoneText } = toggleMilestone(goal, milestoneId);
       const allDone = updated.milestones.length > 0 && updated.milestones.every((m) => m.completed);
-      let final = updated;
-      let awardGoal = false;
-      if (allDone && !updated.completed) {
-        const result = toggleGoalCompleted(updated);
-        final = result.goal;
-        awardGoal = result.shouldAwardXp;
-      }
-      replace(goal.id, final);
+      replace(goal.id, allDone && !updated.completed ? toggleGoalCompleted(updated).goal : updated);
       if (justCompleted) onLogActivity?.(MILESTONE_XP, { source: 'milestone', label: milestoneText });
-      if (awardGoal) awardGoalXp(goal);
     },
     addMilestone: (goal, text) => replace(goal.id, addMilestone(goal, text)),
     deleteMilestone: (goal, id) => replace(goal.id, patchGoal(goal, { milestones: goal.milestones.filter((m) => m.id !== id) })),
     adjustValue: (goal, delta) => {
       const value = Math.max(0, Math.min(goal.targetValue, (goal.currentValue || 0) + delta));
       // Raising the number is progress made today.
-      let next = delta > 0 ? setGoalCheckin({ ...goal, currentValue: value }, todayKey, true) : patchGoal(goal, { currentValue: value });
-      let award = false;
-      if (value >= goal.targetValue && !goal.completed) {
-        const result = toggleGoalCompleted(next);
-        next = result.goal;
-        award = result.shouldAwardXp;
-      }
-      replace(goal.id, next);
-      if (award) awardGoalXp(goal);
+      const next = delta > 0 ? setGoalCheckin({ ...goal, currentValue: value }, todayKey, true) : patchGoal(goal, { currentValue: value });
+      replace(goal.id, value >= goal.targetValue && !goal.completed ? toggleGoalCompleted(next).goal : next);
     },
     setCheckin: (goal, on) => replace(goal.id, setGoalCheckin(goal, todayKey, on)),
     pushDeadline: (goal) => replace(goal.id, pushDeadline(goal, 7, now)),
@@ -557,14 +591,8 @@ const GoalsPage = ({
       setUnstuck((all) => ({ ...all, [goal.id]: { ...u, done: `Scheduled ${when}` } }));
     },
     edit: (goal) => setEditingId(goal.id),
-    // Deleting a goal unlinks its tasks and habits; their history is theirs to keep.
-    remove: (goal) => {
-      if (!window.confirm(`Delete "${goal.title}"? Its tasks and habits stay, just unlinked.`)) return;
-      setGoals((prev) => prev.filter((g) => g.id !== goal.id));
-      setTodos((prev) => prev.map((t) => (String(t.goalId) === String(goal.id) ? { ...t, goalId: null, goalPeriodKey: null } : t)));
-      setHabits((prev) => prev.map((h) => (String(h.goalId) === String(goal.id) ? { ...h, goalId: null } : h)));
-      setExpandedId(null);
-    },
+    // Its tasks and habits stay, just unlinked, and the toast can undo it.
+    remove: (goal) => { onDropGoal(goal); setExpandedId(null); },
   };
 
   const setCoach = (goalId, busy, error = null) => {
@@ -591,7 +619,7 @@ const GoalsPage = ({
   useEffect(() => {
     if (!coachApi || !hasAssistantApiKey()) return;
     getFocusGoals(goals).forEach((g) => {
-      if (autoAsked.current.has(g.id) || getNextStep(g, todos) || g.coach?.nextStep) return;
+      if (g.weeklyTarget || autoAsked.current.has(g.id) || getNextStep(g, todos) || g.coach?.nextStep) return;
       if (g.coach?.askedFor === progressSignature(g, todos)) return;
       autoAsked.current.add(g.id);
       requestStep(g, { background: true });
@@ -609,8 +637,8 @@ const GoalsPage = ({
     setExpandedId(goal.id);
   };
 
-  const addGoal = (title, deadline) => {
-    const goal = makeGoal({ title, deadline });
+  const addGoal = (fields) => {
+    const goal = makeGoal(fields);
     setGoals((prev) => [goal, ...prev]);
   };
 
@@ -626,7 +654,7 @@ const GoalsPage = ({
       expanded={expandedId === goal.id}
       onToggle={() => setExpandedId((id) => (id === goal.id ? null : goal.id))}
       actions={actions}
-      coach={{ busy: coachBusy, errors: coachErrors, unstuck }}
+      coach={{ busy: coachBusy, errors: coachErrors, unstuck, tagColor: (name) => tags.find((t) => tagKey(t.name) === tagKey(name))?.color }}
     />
   );
 
@@ -638,12 +666,12 @@ const GoalsPage = ({
         <h1 className="gp-page-title">Goals</h1>
         <p className="gp-page-subtitle">
           {active === 0
-            ? 'Write down what you want. Tasks, habits and focus sessions you link to it count as progress.'
+            ? 'Write down what you want and give it a tag. Every task with that tag counts as progress.'
             : `This week: ${week.count} thing${week.count === 1 ? '' : 's'} moved your goals${week.minutes ? ` · ${week.minutes}m focus` : ''}${week.quiet ? ` · ${week.quiet} need${week.quiet === 1 ? 's' : ''} attention` : ''}`}
         </p>
       </header>
 
-      <GoalQuickAdd onAdd={addGoal} onShape={(text) => setDrafting(text)} now={now} autoFocus={active === 0} />
+      <GoalQuickAdd onAdd={addGoal} onShape={(text) => setDrafting(text)} now={now} autoFocus={active === 0} tagProps={tagProps} openTags={freeTags({ goals, todos, user: { taskTags } })} />
 
       {focus.length > 0 && (
         <section className="gp-section">
@@ -684,6 +712,7 @@ const GoalsPage = ({
         <GoalDraftSheet
           initialText={drafting}
           now={now}
+          tagProps={tagProps}
           onDraft={coachApi.draftGoal}
           onCreate={createFromDraft}
           onClose={() => setDrafting(null)}
@@ -695,7 +724,11 @@ const GoalsPage = ({
           goal={editing}
           now={now}
           onClose={() => setEditingId(null)}
-          onSave={(fields) => { replace(editing.id, patchGoal(editing, fields)); setEditingId(null); }}
+          tagProps={tagProps}
+          onSave={({ tag, weeklyTarget, ...fields }) => {
+            replace(editing.id, patchGoal(setGoalTag(editing, tag), { ...fields, weeklyTarget: cleanWeeklyTarget(weeklyTarget) }));
+            setEditingId(null);
+          }}
         />
       )}
     </div>

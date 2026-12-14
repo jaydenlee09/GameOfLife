@@ -6,7 +6,7 @@ import TaskDetail from './tasks/TaskDetail';
 import QuickAdd from './tasks/QuickAdd';
 import TagManager from './tasks/TagManager';
 import { completeTask } from '../utils/completionUtils';
-import { getActiveGoals } from '../utils/goalUtils';
+import { getActiveGoals, renameTagOnGoals } from '../utils/goalUtils';
 import {
   TOP_LIMIT, todayKey, bucketTasks, countTaskCompletions, isOnToday, bringToTodayFields, whenFields,
   makeTask, migrateLegacyTomorrow, upcomingKey, dayLabel, periodLabel, TIMEFRAME_LABELS, shiftDateKey,
@@ -135,7 +135,7 @@ const Glance = ({ view, buckets, today, onSelect, onView }) => {
 
 // ─── Tasks Page ───────────────────────────────────────────────────────────────
 const TasksPage = ({
-  todos, setTodos, onLogActivity, xpLog = [], goals = [], onStartFocus, taskTags = [], setTaskTags,
+  todos, setTodos, onLogActivity, xpLog = [], goals = [], setGoals, onStartFocus, taskTags = [], setTaskTags,
 }) => {
   const today = todayKey();
   const wide = useMediaQuery(WIDE_QUERY);
@@ -285,6 +285,7 @@ const TasksPage = ({
   const renameTag = (from, to) => {
     setTodos((prev) => renameTagOnTasks(prev, from, to));
     setTaskTags((prev) => renameTagIn(prev, from, to));
+    setGoals?.((prev) => renameTagOnGoals(prev, from, to));
     if (tagFilter && tagKey(tagFilter) === tagKey(from)) setTagFilter(to);
   };
 
@@ -294,6 +295,8 @@ const TasksPage = ({
     const ids = new Set(todos.filter((t) => hasTag(t, name)).map((t) => t.id));
     setTodos((prev) => removeTagFromTasks(prev, name));
     setTaskTags((prev) => removeTagFrom(prev, name));
+    const tagGoals = new Map((goals || []).filter((g) => tagKey(g.tag) === tagKey(name)).map((g) => [g.id, g]));
+    if (tagGoals.size) setGoals?.((prev) => renameTagOnGoals(prev, name, null));
     if (tagFilter && tagKey(tagFilter) === tagKey(name)) setTagFilter(null);
     showToast({
       text: 'Tag deleted',
@@ -304,6 +307,7 @@ const TasksPage = ({
             : [...prev.slice(0, index), entry, ...prev.slice(index)]));
         }
         setTodos((prev) => prev.map((t) => (ids.has(t.id) && !hasTag(t, name) ? { ...t, tags: [...tagsOf(t), name] } : t)));
+        if (tagGoals.size) setGoals?.((prev) => prev.map((g) => (tagGoals.has(g.id) && !g.tag ? { ...g, tag: tagGoals.get(g.id).tag } : g)));
       },
     }, UNDO_MS);
   };

@@ -10,6 +10,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { CONNECTOR_TOOLS, describeBlocksOn } from '../../src/utils/assistantTools';
 import { buildWidgetSnapshot } from '../../src/utils/widgetSnapshot';
+import { syncTagGoals } from '../../src/utils/goalUtils';
 import { getLocalDateKey } from '../../src/utils/scoreUtils';
 import { loadState, commitOp } from './store';
 
@@ -19,6 +20,7 @@ Write tools change the user's real data. Additive ones (create_*, add_*, log_hab
 Tools marked destructive (update_*, move_*, delete_*, forget, set_north_star) change or remove existing data: always ask the user and get a yes before calling them.
 Time blocks have a status: pending, done, partly or skipped. slipped: true means it didn't happen (skipped, or it ended while still pending).
 log_habit and add_journal_entry count toward the Daily Score, so only record what the user says they did or wrote.
+Goals move when linked work gets done: tasks carrying the goal's tag, or tasks and blocks given its goalId. When you plan a day, set goalId on blocks that serve a goal.
 Ids come from the get_* tools; never guess one. Dates are YYYY-MM-DD in the user's timezone.`;
 
 // Gemini's OpenAPI-subset schema (type: 'STRING', …) → JSON Schema (type: 'string', …).
@@ -84,6 +86,7 @@ const makeId = (prefix) => `${prefix}_${Date.now()}_${Math.floor(Math.random() *
 export const callTool = async (uid, name, args = {}) => {
   const { state, timezone } = await loadState(uid);
   if (timezone) process.env.TZ = timezone;
+  state.todos = syncTagGoals(state.todos, state.goals); // what the app does on open
 
   if (name === 'get_today') {
     const { v: _v, generatedAt: _g, ...snapshot } = buildWidgetSnapshot(state, new Date());

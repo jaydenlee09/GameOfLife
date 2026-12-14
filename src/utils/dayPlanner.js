@@ -142,8 +142,8 @@ const planTasks = (todos, dateKey, plannedTaskIds) => {
 const planGoals = (state, now) => getActiveGoals(state.goals)
   .slice(0, 8)
   .map((g) => {
-    const progress = getGoalProgress(g);
     const activity = getGoalActivity(g, state, now);
+    const progress = getGoalProgress(g, activity);
     const next = getNextStep(g, state.todos || []);
     const left = daysLeft(g, now);
     return {
@@ -151,7 +151,7 @@ const planGoals = (state, now) => getActiveGoals(state.goals)
       title: g.title,
       ...(g.deadline ? { deadline: g.deadline, daysLeft: left } : {}),
       pinned: !!g.pinned,
-      progress: `${progress.done}/${progress.total}${g.unit ? ` ${g.unit}` : ''}`,
+      progress: `${progress.done}/${progress.total}${progress.kind === 'weekly' ? ' days this week' : g.unit ? ` ${g.unit}` : ''}`,
       ...(next ? { nextStep: next.text } : {}),
       daysSinceProgress: activity.daysQuiet,
       ...(paceLabel(getGoalPace(g, now)) ? { pace: paceLabel(getGoalPace(g, now)) } : {}),

@@ -43,7 +43,9 @@ import { checkInBlock, completeTask, findBlockInstance } from './utils/completio
 import { pruneDoneTasks } from './utils/taskUtils'
 import { ALT_PAGE_KEYS, IS_MAC, shortcutKeyOf } from './utils/navUtils'
 import { computeAchievementData, checkAchievements, ACHIEVEMENTS } from './utils/achievementsMeta'
-import { normalizeGoal } from './utils/goalUtils'
+import { normalizeGoal, syncTagGoals, blockGoalId, goalCompletionXp } from './utils/goalUtils'
+import GoalDropToast from './components/goals/GoalDropToast'
+import { addTagTo, canonicalTag, knownTags, nextTagColor, tagKey } from './utils/taskTags'
 import { needsAiCategory, aiCategoryFields, MAX_SORT_TITLES } from './utils/blockCategories'
 
 // Every page renderPage() knows, for validating notification deep links.
@@ -477,6 +479,14 @@ function App() {
   useEffect(() => { persist('gameOfLife_assistantCheckins', assistantCheckins); }, [assistantCheckins]);
   useEffect(() => { persist('gameOfLife_logReviews', logReviews); }, [logReviews]);
 
+  // A goal with a tag counts every task carrying that tag: its id is written onto them
+  // (syncTagGoals). Only once the cloud load is done, since a setTodos before then would
+  // mark tasks as edited here and keep the cloud copy from loading.
+  useEffect(() => {
+    if (firebaseUser && !cloudSyncReady) return;
+    if (syncTagGoals(todos, goals) !== todos) setTodos(prev => syncTagGoals(prev, goals));
+  }, [todos, goals, firebaseUser, cloudSyncReady]);
+
   // Enable cloud sync only after persist effects for the Firestore load have run.
   // Using state + useEffect guarantees this effect runs AFTER all the persist
   // effects above in the same React commit, so stale local state can never race
@@ -710,8 +720,10 @@ function App() {
 
   // New day: legacy 'tomorrow' tasks become today's, and finished tasks older than
   // a week are cleared out (Tasks keeps them around for "Done today").
+  const goalsRef = useRef(goals);
+  useEffect(() => { goalsRef.current = goals; }, [goals]);
   const promoteTomorrowTasks = (currentTodos) =>
-    pruneDoneTasks(currentTodos.map(t => t.timeFrame === 'tomorrow' ? { ...t, timeFrame: 'today', xp: 20 } : t));
+    pruneDoneTasks(currentTodos.map(t => t.timeFrame === 'tomorrow' ? { ...t, timeFrame: 'today', xp: 20 } : t), getLocalDateKey(0), goalsRef.current);
 
   useEffect(() => {
     const lastDate = localStorage.getItem('gameOfLife_lastDate');
@@ -886,7 +898,7 @@ function App() {
       blockDate: ev._instanceDate || ev.date,
       blockTitle: ev.title,
       taskId: ev.plan?.taskId ?? null,
-      goalId: ev.plan?.goalId ?? null,
+      goalId: blockGoalId(ev),
       intent: ev.plan?.intent || '',
       durationSecs: Math.max(5, minutes) * 60,
     });
@@ -898,6 +910,51 @@ function App() {
     const current = Array.isArray(prev.taskTags) ? prev.taskTags : [];
     return { ...prev, taskTags: typeof update === 'function' ? update(current) : update };
   }), []);
+
+  // A tag made while setting up a goal: adds it to the list and returns its spelling.
+  const createTaskTag = useCallback((name) => {
+    const canonical = canonicalTag(name, user.taskTags, todos);
+    const list = knownTags(user.taskTags, todos);
+    if (canonical && !list.some((t) => tagKey(t.name) === tagKey(canonical))) {
+      setTaskTags((prev) => addTagTo(prev, canonical, nextTagColor(list)));
+    }
+    return canonical;
+  }, [user.taskTags, todos, setTaskTags]);
+
+  // ─── Goals: one way to save, finish and drop them ──────────────────────────────
+  // Every screen saves a changed goal here, so finishing one is logged once wherever it happened.
+  const saveGoal = useCallback((next) => {
+    const prev = goalsRef.current.find((g) => g.id === next.id);
+    setGoals((list) => list.map((g) => (g.id === next.id ? next : g)));
+    if (!prev || prev.completed || !next.completed) return;
+    const xp = goalCompletionXp(prev);
+    if (!prev.completedAt && xp > 0) logActivity(xp, { source: 'goal', label: prev.title });
+  }, [logActivity]);
+
+  // Dropping a goal unlinks its tasks and habits (their history is yours to keep).
+  const [droppedGoal, setDroppedGoal] = useState(null);
+  const dropGoal = useCallback((goal) => {
+    const isIts = (x) => String(x.goalId) === String(goal.id);
+    const links = new Map(todos.filter(isIts).map((t) => [t.id, t.goalVia]));
+    const habitIds = new Set(habits.filter(isIts).map((h) => h.id));
+    setDroppedGoal({ at: Date.now(), goal, links, habitIds });
+    setGoals((prev) => prev.filter((g) => g.id !== goal.id));
+    setTodos((prev) => prev.map((t) => {
+      if (!isIts(t)) return t;
+      const { goalVia: _via, ...rest } = t;
+      return { ...rest, goalId: null, goalPeriodKey: null };
+    }));
+    setHabits((prev) => prev.map((h) => (isIts(h) ? { ...h, goalId: null } : h)));
+  }, [todos, habits]);
+  const undoDropGoal = () => {
+    const { goal, links, habitIds } = droppedGoal;
+    setGoals((prev) => (prev.some((g) => g.id === goal.id) ? prev : [goal, ...prev]));
+    setTodos((prev) => prev.map((t) => (links.has(t.id) && t.goalId == null
+      ? { ...t, goalId: goal.id, ...(links.get(t.id) ? { goalVia: links.get(t.id) } : {}) } : t)));
+    setHabits((prev) => prev.map((h) => (habitIds.has(h.id) && h.goalId == null ? { ...h, goalId: goal.id } : h)));
+    setDroppedGoal(null);
+  };
+  const clearDroppedGoal = useCallback(() => setDroppedGoal(null), []);
 
   const startFocusOnTask = useCallback((task) => {
     setFocusLaunch({ taskId: task.id, intent: '' });
@@ -1222,6 +1279,7 @@ function App() {
             setTodos={setTodos}
             xpLog={xpLog}
             goals={goals}
+            setGoals={setGoals}
             onStartFocus={startFocusOnTask}
             taskTags={Array.isArray(user.taskTags) ? user.taskTags : []}
             setTaskTags={setTaskTags}
@@ -1326,6 +1384,10 @@ function App() {
             onCompleteTask={completeTaskById}
             onStartFocus={startFocusOnGoal}
             coachApi={assistant}
+            taskTags={user.taskTags}
+            onCreateTag={createTaskTag}
+            onSaveGoal={saveGoal}
+            onDropGoal={dropGoal}
           />
         );
       case 'review':
@@ -1490,6 +1552,10 @@ function App() {
             <span className="commitment-toast-label">Counted in today's Daily Score</span>
           </div>
         </div>
+      )}
+
+      {droppedGoal && (
+        <GoalDropToast key={droppedGoal.at} title={droppedGoal.goal.title} onUndo={undoDropGoal} onDone={clearDroppedGoal} />
       )}
 
       {scoreBump && (
