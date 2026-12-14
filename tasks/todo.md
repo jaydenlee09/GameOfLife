@@ -1,5 +1,10 @@
 # Todo
 
+## Done, pushed (2026-12-13): No Phone editor, "this only" / "this & future"
+
+- [x] "This block only" saves a one-off and keeps that day's check-in; "This & future" splits the series (shared `splitSeries`).
+- Verified in the real editor: this, forward (daily + weekly), all; past days, check-ins and score unchanged; lint = HEAD; build.
+
 ## Done, pushed (2026-12-13): Block editor date not saving
 
 - [x] Save now keeps the date; a blank date can't be saved. Repeating blocks show "Starts" (the series' first day), with a note when
@@ -7,7 +12,6 @@
 - [x] "This time block only" saves a one-off (was a second series); "This & future" splits the series (`splitSeries`), was editing
       all; "All blocks" keeps the block tasks' tick history (was wiped).
 - Verified in the real editor: one-off, blank, this, forward, all, weekly; lint = HEAD; build.
-- Noticed, not touched: the No Phone editor has the same "this only" / "this & future" bugs (it has no date field).
 
 ## Done, pushed (2026-12-13): connector event edits, block status, habit/journal tools, linked tasks
 

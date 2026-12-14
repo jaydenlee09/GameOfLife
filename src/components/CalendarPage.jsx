@@ -222,6 +222,8 @@ const buildDetachedNoPhoneInstance = (block, overrides = {}) => {
     endMin: overrides.endMin ?? block.endMin,
     label: overrides.label ?? block.label,
     recurrence: 'none',
+    completed: Boolean(isInstanceCompleted(block)),
+    ...(getBlockOutcome(block) ? { outcome: getBlockOutcome(block) } : {}),
   };
 };
 
@@ -306,7 +308,7 @@ export default function CalendarPage({
   const [noPhoneMode, setNoPhoneMode] = useState(false);
   const [npDragStart, setNpDragStart] = useState(null); // { dateKey, slot }
   const [npDragCurrent, setNpDragCurrent] = useState(null); // { dateKey, slot }
-  const [noPhoneModal, setNoPhoneModal] = useState(null); // { mode: 'create'|'edit', id? }
+  const [noPhoneModal, setNoPhoneModal] = useState(null); // { mode: 'create'|'edit', id?, splitFrom? }
   const [noPhoneForm, setNoPhoneForm] = useState(defaultNoPhoneForm());
   const [noPhoneEditScope, setNoPhoneEditScope] = useState(null);
   const [noPhoneDeleteScope, setNoPhoneDeleteScope] = useState(null);
@@ -588,10 +590,14 @@ export default function CalendarPage({
     }));
     setNoPhoneModal({ mode: 'create' });
   };
+  const noPhoneFormFrom = (block) => ({
+    date: block.date, startHour: block.startHour, startMin: block.startMin, endHour: block.endHour, endMin: block.endMin,
+    label: block.label || 'No Phone', recurrence: block.recurrence || 'none',
+    recurrenceDays: block.recurrenceDays?.length ? block.recurrenceDays : [weekdayOfDateKey(block.date)],
+  });
   const openNoPhoneEdit = (block) => {
     if (block.recurrence !== 'none' && block._isVirtual) { setNoPhoneEditScope({ show: true, block }); return; }
-    const recurrenceDays = Array.isArray(block.recurrenceDays) && block.recurrenceDays.length ? block.recurrenceDays : [weekdayOfDateKey(block.date)];
-    setNoPhoneForm({ date: block.date, startHour: block.startHour, startMin: block.startMin, endHour: block.endHour, endMin: block.endMin, label: block.label || 'No Phone', recurrence: block.recurrence || 'none', recurrenceDays });
+    setNoPhoneForm(noPhoneFormFrom(block));
     setNoPhoneModal({ mode: 'edit', id: block.id });
   };
   const closeNoPhoneModal = () => { setNoPhoneModal(null); setNoPhoneEditScope(null); setNoPhoneDeleteScope(null); };
@@ -603,36 +609,36 @@ export default function CalendarPage({
     label: noPhoneForm.label.trim() || 'No Phone', recurrence: noPhoneForm.recurrence, recurrenceDays: noPhoneForm.recurrenceDays||[],
   });
   const saveNoPhoneBlock = () => { if (!isNoPhoneFormValid()) return; setNoPhoneBlocks(prev=>[...prev, buildNoPhoneFromForm()]); closeNoPhoneModal(); };
-  const updateNoPhoneBlock = (scope='all') => {
+  const updateNoPhoneBlock = () => {
     if (!isNoPhoneFormValid()) return;
-    if (scope === 'all') {
-      setNoPhoneBlocks(prev=>prev.map(b=>b.id!==noPhoneModal.id?b:{
-        ...b, startHour:noPhoneForm.startHour, startMin:noPhoneForm.startMin,
-        endHour:noPhoneForm.endHour, endMin:noPhoneForm.endMin, label:noPhoneForm.label.trim()||'No Phone', recurrence:noPhoneForm.recurrence, recurrenceDays:noPhoneForm.recurrenceDays||[],
-      }));
-    } else {
-      setNoPhoneBlocks(prev=>[
-        ...prev.map(b=>b.id!==noPhoneModal.id?b:{...b,_exceptDates:[...(b._exceptDates||[]),noPhoneForm.date]}),
-        {...buildNoPhoneFromForm(), id:Date.now()},
-      ]);
-    }
+    const { id: editedId, splitFrom } = noPhoneModal;
+    const newId = Date.now();
+    const applyForm = (b) => ({ ...b, ...buildNoPhoneFromForm(b.id) });
+    setNoPhoneBlocks(prev=>prev.flatMap(b=>{
+      if (b.id !== editedId) return [b];
+      return splitFrom ? splitSeries(b, splitFrom, applyForm(b), newId) : [applyForm(b)];
+    }));
     closeNoPhoneModal();
   };
   const handleNoPhoneEditScopeSelect = (scope) => {
     const block = noPhoneEditScope.block;
-    const recurrenceDays = Array.isArray(block.recurrenceDays) && block.recurrenceDays.length ? block.recurrenceDays : [weekdayOfDateKey(block.date)];
-    setNoPhoneForm({ date: block._instanceDate, startHour: block.startHour, startMin: block.startMin, endHour: block.endHour, endMin: block.endMin, label: block.label || 'No Phone', recurrence: block.recurrence, recurrenceDays });
     setNoPhoneEditScope(null);
     if (scope === 'this') {
       const newId = Date.now();
+      const detached = buildDetachedNoPhoneInstance(block, { id: newId });
       setNoPhoneBlocks(prev=>[
         ...prev.map(b=>b.id===block.id?{...b,_exceptDates:[...(b._exceptDates||[]),block._instanceDate]}:b),
-        buildDetachedNoPhoneInstance(block, { id: newId }),
+        detached,
       ]);
-      setTimeout(()=>setNoPhoneModal({ mode:'edit', id:newId }),0);
-    } else {
-      setNoPhoneModal({ mode: 'edit', id: block.id });
+      setNoPhoneForm(noPhoneFormFrom(detached));
+      setNoPhoneModal({ mode: 'edit', id: newId });
+      return;
     }
+    // "This & future" carries on from the day you clicked as its own series; "All" keeps its first day.
+    const splitFrom = scope === 'this-forward' && block._instanceDate > block.date ? block._instanceDate : null;
+    const base = noPhoneFormFrom(block);
+    setNoPhoneForm(splitFrom ? { ...base, date: splitFrom } : base);
+    setNoPhoneModal({ mode: 'edit', id: block.id, splitFrom });
   };
   const requestDeleteNoPhone = (block, e) => {
     e.stopPropagation();

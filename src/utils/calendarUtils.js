@@ -149,7 +149,7 @@ export const expandEventsForDates = (storedEvents, dateKeys) => {
 };
 
 /**
- * Splits a repeating block in two for a "this & future" edit: the stored series stops
+ * Splits a repeating block (time or no-phone) in two for a "this & future" edit: the stored series stops
  * before `fromDate`, and `edited` (the same block with the changes) carries on as its own
  * series under `newId`. Each half keeps only its own days' ticks and check-ins, so past
  * days stay exactly as they were.
@@ -158,9 +158,10 @@ export const splitSeries = (ev, fromDate, edited, newId) => {
   const cutoff = edited.date < fromDate ? edited.date : fromDate;
   const keepDays = (block, keep) => ({
     ...block,
-    completedDates: (block.completedDates || []).filter(keep),
+    ...(block.completedDates ? { completedDates: block.completedDates.filter(keep) } : {}),
+    ...(block.honoredDates ? { honoredDates: block.honoredDates.filter(keep) } : {}),
     ...(block.outcomes ? { outcomes: Object.fromEntries(Object.entries(block.outcomes).filter(([day]) => keep(day))) } : {}),
-    bonusTasks: (block.bonusTasks || []).map((task) => ({ ...task, completedDates: (task.completedDates || []).filter(keep) })),
+    ...(block.bonusTasks ? { bonusTasks: block.bonusTasks.map((task) => ({ ...task, completedDates: (task.completedDates || []).filter(keep) })) } : {}),
   });
   return [
     { ...keepDays(ev, (day) => day < cutoff), _forwardDeleteFrom: cutoff },
