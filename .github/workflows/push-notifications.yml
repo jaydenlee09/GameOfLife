@@ -59,9 +59,11 @@ jobs:
           if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
           # Another run already waiting (cron or a manual run) takes over the chain;
           # dispatching too would grow a second chain.
+          # Runs older than 30 min don't count: GitHub can leave one stuck in the queue
+          # for good, and standing down for it stopped the chain (2026-12-10).
           waiting=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow push-notifications.yml \
-            --limit 20 --json databaseId,status \
-            --jq "[.[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID)] | length")
+            --limit 20 --json databaseId,status,createdAt \
+            --jq "[.[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID and (.createdAt | fromdateiso8601) > now - 1800)] | length")
           if [ "$waiting" -gt 0 ]; then
             echo "Another run is already queued; it continues the chain."
           else
