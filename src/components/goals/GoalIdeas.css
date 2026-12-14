@@ -1,0 +1,69 @@
+.gi-list { display: flex; flex-direction: column; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+
+.gi-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.025);
+}
+.gi-main { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+.gi-title { display: flex; align-items: baseline; gap: 0.45rem; font-size: 0.94rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.gi-title svg { flex-shrink: 0; color: var(--accent); transform: translateY(2px); }
+.gi-why { font-size: 0.78rem; line-height: 1.45; color: var(--text-secondary); }
+.gi-why strong { font-weight: 600; color: var(--text-primary); }
+
+.gi-actions { flex-shrink: 0; display: flex; gap: 0.4rem; }
+.gi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 34px;
+  padding: 0 0.8rem;
+  border: 1px solid var(--separator-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gi-btn:hover { background: var(--bg-elevated-3); }
+.gi-btn:disabled { opacity: 0.45; cursor: default; }
+.gi-btn--add { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-wash); color: var(--accent); }
+.gi-btn--quiet { border-color: transparent; color: var(--text-secondary); }
+
+.gi-edit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.7rem; }
+.gi-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--separator-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.94rem;
+}
+.gi-input:focus { outline: none; border-color: var(--accent); }
+
+@media (max-width: 768px) {
+  .gi-card { flex-direction: column; align-items: stretch; gap: 0.7rem; }
+  .gi-btn { flex: 1; min-height: 42px; }
+  .gi-input { font-size: 16px; }
+}
+
+/* "What's next?" after a goal is done */
+.gn-body { display: flex; flex-direction: column; gap: 0.9rem; }
+.gn-lead { margin: 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-secondary); }
+.gn-lead strong { color: var(--text-primary); }
+.gn-own { display: flex; gap: 0.5rem; }
+.gn-own .gi-input { flex: 1; min-width: 0; }
+.gn-own .gi-btn { flex: 0 0 auto; }
+.gn-modal .gi-card { flex-direction: column; align-items: stretch; gap: 0.7rem; }

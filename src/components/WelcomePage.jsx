@@ -506,7 +506,8 @@ function CommitmentTile({ commitment, onNavigate, onResolveCommitment }) {
   );
 }
 
-function WhyTile({ northStar, weekPriority, experiment, goals, goalData, now, onNavigate }) {
+function WhyTile({ northStar, weekPriority, experiment, goals, goalData, goalIdeas, now, onNavigate }) {
+  const idea = goalIdeas?.ideas[0];
   const vision = northStar?.vision?.trim();
   const focus = getFocusGoals(goals);
 
@@ -530,7 +531,16 @@ function WhyTile({ northStar, weekPriority, experiment, goals, goalData, now, on
           <span className="wp-why-count" title="Days you did it this week">{experiment.done}/{experiment.days}</span>
         </button>
       )}
-      {focus.length === 0 ? (
+      {focus.length === 0 && idea ? (
+        <div className="wp-why-idea">
+          <button type="button" className="wp-why-row" onClick={() => onNavigate('goals')} title={idea.why}>
+            <Flag size={15} className="wp-why-icon" />
+            <span className="wp-why-key">Goal idea</span>
+            <span className="wp-why-text">{idea.title}</span>
+          </button>
+          <button type="button" className="wp-why-add" onClick={() => goalIdeas.onAdd(idea, { title: idea.title, tag: idea.tag, weeklyTarget: idea.weeklyTarget, deadline: idea.deadline })}>Add</button>
+        </div>
+      ) : focus.length === 0 ? (
         <button type="button" className="wp-why-row" onClick={() => onNavigate('goals')}>
           <Flag size={15} className="wp-why-icon" />
           <span className="wp-why-key">Goals</span>
@@ -605,7 +615,7 @@ export default function WelcomePage({
   onStartFocus,
   onStartFocusBlock,
   morningAi,
-  onSaveMorning,
+  onSaveMorning, goalIdeas,
   onStartFocusStep,
   onCheckInBlock,
   onUndoNoPhoneSlip,
@@ -660,6 +670,7 @@ export default function WelcomePage({
             experiment={weekExperiment ? { text: weekExperiment.text, ...countTicks(logs, weekExperiment.week, todayKey) } : null}
             goals={goals}
             goalData={{ todos, habits, pomodoroSessions, calendarEvents }}
+            goalIdeas={goalIdeas}
             now={now}
             onNavigate={onNavigate}
           />

@@ -1450,3 +1450,20 @@ button.wp-move:hover {
 @media (max-width: 420px) {
   .wp-now--morning .wp-btn--ghost svg { display: none; }
 }
+
+/* No open goal: the top idea, one tap from being one */
+.wp-why-idea { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wp-why-idea .wp-why-row { flex: 1; min-width: 0; }
+.wp-why-add {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 10px;
+  background: var(--accent-wash);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}

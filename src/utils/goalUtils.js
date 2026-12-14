@@ -43,7 +43,7 @@ const shiftKey = (key, days) => {
 export const shiftGoalKey = (key, days) => shiftKey(key, days);
 
 /** Whole days from dateKey `a` to dateKey `b` (DST-safe). */
-const daysBetweenKeys = (a, b) => Math.round((parseKey(b) - parseKey(a)) / DAY_MS);
+export const daysBetweenKeys = (a, b) => Math.round((parseKey(b) - parseKey(a)) / DAY_MS);
 
 /** Last day ('YYYY-MM-DD') of an old bucketed goal's period, or null. */
 export const periodEndKey = (period, periodKey) => {

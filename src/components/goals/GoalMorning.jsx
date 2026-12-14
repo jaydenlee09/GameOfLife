@@ -3,6 +3,7 @@ import { Check, Flag, Repeat, Star, X } from 'lucide-react';
 import { getFocusGoals, getGoalActivity, getGoalProgress, getNextStep, goalsToAskAbout, progressText, setGoalCheckin, winTextForGoal } from '../../utils/goalUtils';
 import { shiftDateKey } from '../../utils/scoreUtils';
 import { Block } from '../dailyLog/Blocks';
+import GoalIdeas from './GoalIdeas';
 import './GoalMorning.css';
 
 // The goals inside the morning journal: yesterday's yes/no for the repeating ones,
@@ -41,10 +42,16 @@ export function YesterdayGoals({ goals, setGoals, goalData, todayKey }) {
   );
 }
 
-/** Up to three goals, each with where it stands and one tap to make its next step today's win. */
-export function MorningGoals({ goals, goalData, winGoalId, onPick, now }) {
+/** With no open goal: what could be one. Otherwise up to three goals, each with where it stands and one tap to make its next step today's win. */
+export function MorningGoals({ goals, goalData, ideas, winGoalId, onPick, now }) {
   const focus = getFocusGoals(goals);
-  if (!focus.length) return null;
+  if (!focus.length) {
+    return ideas?.ideas.length ? (
+      <Block Icon={Flag} title="You have no goal right now" hint="Start one from what you already do" area="mgoals">
+        <GoalIdeas api={ideas} />
+      </Block>
+    ) : null;
+  }
   return (
     <Block Icon={Flag} title="Your goals" hint="Which one moves today?" area="mgoals">
       <ul className="gm-goals">

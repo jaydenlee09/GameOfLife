@@ -12,7 +12,8 @@ import { computeNudges } from './assistantTriggers';
 import { expandEventsForDates, expandNoPhoneForDates, isInstanceCompleted, getBlockStatus, blockRange, NOPHONE_PLAN_START } from './calendarUtils';
 import { isLogFilled, shiftDateKey } from './scoreUtils';
 import { isTop, todayQueue } from './taskUtils';
-import { getFocusGoals, getGoalEvents, QUIET_GOAL_DAYS } from './goalUtils';
+import { getFocusGoals, getActiveGoals, getGoalEvents } from './goalUtils';
+import { getGoalIdeas, ideaDetail } from './goalIdeas';
 import { getResetDue } from './weeklyReset';
 import { morningIfThen } from './morningJournal';
 
@@ -33,6 +34,9 @@ export const DEFAULT_PUSH_SETTINGS = {
 const WINDOW_MINUTES = { morning: 180, win: 240, commitment: 240, evening: 180, streak: 150, goals: 180, weekly: 240 };
 // A quiet goal is pushed on its 5th quiet day, then every 3rd day after, not nightly.
 const GOAL_QUIET_EVERY = 3;
+// With no open goal, the same reminder offers an idea: after 3 days without one, then weekly.
+const NO_GOAL_DAYS = 3;
+const NO_GOAL_EVERY = 7;
 // A late tick that lands just after a block started still says so, rather than
 // silently skipping it.
 const BLOCK_GRACE_MINUTES = 5;
@@ -192,13 +196,29 @@ export const decidePushes = (now, rawSettings, state, pushState = {}) => {
   // Goals: a goal that's gone quiet (the same nudge the app shows), on day 5 and
   // every 3rd day after. Sunday's goal recap is part of the Weekly Reset push.
   if (on('goals') && now.getDay() !== 0 && inWindow('goals', settings, nowMin)) {
-    const quiet = nudges.filter((n) => n.id.startsWith('goal_') && (n.daysQuiet - QUIET_GOAL_DAYS) % GOAL_QUIET_EVERY === 0);
+    const quiet = nudges.filter((n) => n.id.startsWith('goal_') && n.daysOver % GOAL_QUIET_EVERY === 0);
     if (quiet.length && fresh(`goalquiet_${today}`)) {
       pushes.push({
         id: `goalquiet_${today}`,
         type: 'goals',
         title: quiet.length === 1 ? 'A goal has gone quiet' : `${quiet.length} goals have gone quiet`,
         body: `${quiet[0].text}${quiet.length > 1 ? ` (+${quiet.length - 1} more)` : ''} One small step tonight counts.`,
+        page: 'goals',
+      });
+    }
+  }
+
+  if (on('goals') && now.getDay() !== 0 && inWindow('goals', settings, nowMin) && !getActiveGoals(state.goals).length) {
+    const lastGoalAt = Math.max(0, Number(state.user?.goalDroppedAt) || 0, ...(state.goals || []).map((g) => Number(g.completedAt) || 0));
+    const askedLately = Array.from({ length: NO_GOAL_EVERY }, (_, i) => shiftDateKey(today, -i)).some((d) => !fresh(`nogoal_${d}`));
+    if (!askedLately && (!lastGoalAt || dateKey(new Date(lastGoalAt)) <= shiftDateKey(today, -NO_GOAL_DAYS))) {
+      const [idea] = getGoalIdeas(state, today, 1);
+      const detail = idea && ideaDetail(idea, today);
+      pushes.push({
+        id: `nogoal_${today}`,
+        type: 'goals',
+        title: 'You have no goal right now',
+        body: idea ? `Idea: ${idea.title}${detail ? ` (${detail})` : ''}. ${idea.why} Tap to add it.` : 'What do you want to be true by the end of the month? One line is enough.',
         page: 'goals',
       });
     }
@@ -250,7 +270,9 @@ export const decidePushes = (now, rawSettings, state, pushState = {}) => {
 export const markPushesSent = (pushState, ids, now) => {
   const today = dateKey(now);
   const yesterday = shiftDateKey(today, -1);
-  const kept = Object.fromEntries(Object.entries(pushState?.sent || {}).filter(([, day]) => day === today || day === yesterday));
+  const weekAgo = shiftDateKey(today, -NO_GOAL_EVERY);
+  const kept = Object.fromEntries(Object.entries(pushState?.sent || {})
+    .filter(([id, day]) => day >= (id.startsWith('nogoal_') ? weekAgo : yesterday)));
   ids.forEach((id) => { kept[id] = today; });
   return { ...pushState, sent: kept };
 };

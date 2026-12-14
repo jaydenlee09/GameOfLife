@@ -43,7 +43,10 @@ import { checkInBlock, completeTask, findBlockInstance } from './utils/completio
 import { pruneDoneTasks } from './utils/taskUtils'
 import { ALT_PAGE_KEYS, IS_MAC, shortcutKeyOf } from './utils/navUtils'
 import { computeAchievementData, checkAchievements, ACHIEVEMENTS } from './utils/achievementsMeta'
-import { normalizeGoal, syncTagGoals, blockGoalId, goalCompletionXp } from './utils/goalUtils'
+import { normalizeGoal, syncTagGoals, blockGoalId, goalCompletionXp, makeGoal } from './utils/goalUtils'
+import { getGoalIdeas, dismissIdea, isIdeasDue } from './utils/goalIdeas'
+import { freeTags } from './utils/goalCoach'
+import WhatsNext from './components/goals/WhatsNext'
 import GoalDropToast from './components/goals/GoalDropToast'
 import { addTagTo, canonicalTag, knownTags, nextTagColor, tagKey } from './utils/taskTags'
 import { needsAiCategory, aiCategoryFields, MAX_SORT_TITLES } from './utils/blockCategories'
@@ -922,13 +925,16 @@ function App() {
   }, [user.taskTags, todos, setTaskTags]);
 
   // ─── Goals: one way to save, finish and drop them ──────────────────────────────
-  // Every screen saves a changed goal here, so finishing one is logged once wherever it happened.
+  // Every screen saves a changed goal here, so finishing one is logged once and asks
+  // "What's next?" wherever it happened.
+  const [finishedGoal, setFinishedGoal] = useState(null);
   const saveGoal = useCallback((next) => {
     const prev = goalsRef.current.find((g) => g.id === next.id);
     setGoals((list) => list.map((g) => (g.id === next.id ? next : g)));
     if (!prev || prev.completed || !next.completed) return;
     const xp = goalCompletionXp(prev);
     if (!prev.completedAt && xp > 0) logActivity(xp, { source: 'goal', label: prev.title });
+    setFinishedGoal(next);
   }, [logActivity]);
 
   // Dropping a goal unlinks its tasks and habits (their history is yours to keep).
@@ -938,6 +944,7 @@ function App() {
     const links = new Map(todos.filter(isIts).map((t) => [t.id, t.goalVia]));
     const habitIds = new Set(habits.filter(isIts).map((h) => h.id));
     setDroppedGoal({ at: Date.now(), goal, links, habitIds });
+    setUser((prev) => ({ ...prev, goalDroppedAt: Date.now() })); // the "no goal" reminder counts from here
     setGoals((prev) => prev.filter((g) => g.id !== goal.id));
     setTodos((prev) => prev.map((t) => {
       if (!isIts(t)) return t;
@@ -955,6 +962,21 @@ function App() {
     setDroppedGoal(null);
   };
   const clearDroppedGoal = useCallback(() => setDroppedGoal(null), []);
+
+  const closeWhatsNext = useCallback(() => setFinishedGoal(null), []);
+
+  // Ideas for the next goal, from tags, the calendar and the journal (goalIdeas.js).
+  const ideaState = useMemo(() => ({ goals, todos, calendarEvents, user }), [goals, todos, calendarEvents, user]);
+  const goalIdeas = {
+    ideas: useMemo(() => getGoalIdeas(ideaState, todayKey), [ideaState, todayKey]),
+    onAdd: (idea, fields) => {
+      setGoals((prev) => [makeGoal(fields), ...prev]);
+      if (idea) setUser((prev) => ({ ...prev, goalIdeas: dismissIdea(prev.goalIdeas, idea.id, todayKey) }));
+    },
+    onDismiss: (idea) => setUser((prev) => ({ ...prev, goalIdeas: dismissIdea(prev.goalIdeas, idea.id, todayKey) })),
+    tagProps: { tags: knownTags(user.taskTags, todos), goals, onCreateTag: createTaskTag },
+    now: new Date(),
+  };
 
   const startFocusOnTask = useCallback((task) => {
     setFocusLaunch({ taskId: task.id, intent: '' });
@@ -1085,6 +1107,25 @@ function App() {
     }, 1500);
     return () => clearTimeout(timer);
   }, [syncSettled, calendarEvents, sortBlockCategories]);
+
+  // Goal ideas from the journal: one background call a week, and again when a goal is
+  // finished, while there's room for another goal. A failed call waits an hour.
+  const { findGoalIdeas } = assistant;
+  const ideasBusy = useRef(false);
+  const ideasFailedAt = useRef(0);
+  useEffect(() => {
+    if (!syncSettled || !hasAssistantApiKey() || ideasBusy.current) return;
+    if (Date.now() - ideasFailedAt.current < 60 * 60 * 1000) return;
+    const today = getLocalDateKey(0);
+    if (!isIdeasDue({ goals, logs, user }, today, { force: !!finishedGoal })) return;
+    ideasBusy.current = true;
+    findGoalIdeas(today).then((result) => {
+      ideasBusy.current = false;
+      if (result.ok) setUser(prev => ({ ...prev, goalIdeas: { ...prev.goalIdeas, madeOn: today, repeats: result.repeats } }));
+      else ideasFailedAt.current = Date.now();
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncSettled, clockTick, finishedGoal, goals]);
 
   // Home Screen widget: when it's on, publish the snapshot it reads (widgetService.js)
   // a few seconds after any change it shows, and on the 5-minute clock tick for the
@@ -1243,6 +1284,7 @@ function App() {
             onUndoNoPhoneSlip={undoNoPhoneSlip}
             morningAi={morningAi}
             onSaveMorning={saveMorning}
+            goalIdeas={goalIdeas}
             onStartFocusStep={startFocusOnStep}
           />
         );
@@ -1324,6 +1366,7 @@ function App() {
             onCoachImprove={assistant.coachImprove}
             morningAi={morningAi}
             onSaveMorning={saveMorning}
+            goalIdeas={goalIdeas}
             onAskAssistant={askAssistant}
             onNavigate={handleNavigate}
           />
@@ -1388,6 +1431,7 @@ function App() {
             onCreateTag={createTaskTag}
             onSaveGoal={saveGoal}
             onDropGoal={dropGoal}
+            goalIdeas={goalIdeas}
           />
         );
       case 'review':
@@ -1554,6 +1598,9 @@ function App() {
         </div>
       )}
 
+      {finishedGoal && (
+        <WhatsNext goal={finishedGoal} api={goalIdeas} freeTags={freeTags({ goals, todos, user })} onClose={closeWhatsNext} />
+      )}
       {droppedGoal && (
         <GoalDropToast key={droppedGoal.at} title={droppedGoal.goal.title} onUndo={undoDropGoal} onDone={clearDroppedGoal} />
       )}

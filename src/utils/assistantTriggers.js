@@ -122,6 +122,7 @@ export const computeNudges = (now, state, checkins) => {
         id: `goal_${g.id}`,
         goalId: g.id,
         daysQuiet,
+        daysOver: daysQuiet - quietAfterDays(g),
         text: `Nothing has moved "${g.title}" in ${daysQuiet} days.`,
         cta: { type: 'ask', label: 'Get unstuck', prompt: `Nothing has moved my goal "${g.title}" in ${daysQuiet} days. Help me get unstuck: what's the smallest next step, and can you schedule it?` },
       });

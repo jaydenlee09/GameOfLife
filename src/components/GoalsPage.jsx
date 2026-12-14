@@ -7,6 +7,7 @@ import {
 import NorthStarCard from './NorthStarCard';
 import DeadlineChips from './goals/DeadlineChips';
 import GoalDraftSheet from './goals/GoalDraftSheet';
+import GoalIdeas from './goals/GoalIdeas';
 import { GoalTagChip, GoalRepeatChip } from './goals/GoalChips';
 import {
   getGoalProgress, getGoalActivity, getGoalStatus, getFocusGoals, getNextStep, deadlineLabel,
@@ -494,7 +495,7 @@ function GoalCard({ goal, data, now, todayKey, expanded, onToggle, actions, coac
 const GoalsPage = ({
   northStar, onSaveNorthStar, goals = [], setGoals, todos = [], setTodos, onLogActivity, habits = [], setHabits,
   pomodoroSessions = [], calendarEvents = [], setCalendarEvents, plannerSettings, onCompleteTask, onStartFocus, coachApi,
-  taskTags, onCreateTag, onSaveGoal, onDropGoal,
+  taskTags, onCreateTag, onSaveGoal, onDropGoal, goalIdeas,
 }) => {
   const [expandedId, setExpandedId] = useState(null);
   const [drafting, setDrafting] = useState(null); // the rough text, while the AI draft sheet is open
@@ -672,6 +673,16 @@ const GoalsPage = ({
       </header>
 
       <GoalQuickAdd onAdd={addGoal} onShape={(text) => setDrafting(text)} now={now} autoFocus={active === 0} tagProps={tagProps} openTags={freeTags({ goals, todos, user: { taskTags } })} />
+
+      {goalIdeas?.ideas.length > 0 && (
+        <section className="gp-section">
+          <div className="gp-section-header">
+            <h2 className="gp-section-title">Ideas</h2>
+            <span className="gp-section-hint">From your tasks, calendar and journal</span>
+          </div>
+          <GoalIdeas api={goalIdeas} />
+        </section>
+      )}
 
       {focus.length > 0 && (
         <section className="gp-section">
