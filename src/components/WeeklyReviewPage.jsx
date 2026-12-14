@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import './WeeklyReviewPage.css';
 import { Zap, Target, FlaskConical, BookOpenCheck, Check, ListChecks, CalendarRange, ArrowLeft, Construction, Trophy, Lightbulb } from 'lucide-react';
 import WeeklyResetFlow, { PlanSummary, TickDots } from './weeklyReview/WeeklyResetFlow';
-import { Block } from './dailyLog/CloseDayFlow';
+import { Block } from './dailyLog/Blocks';
 import {
   getReviewWeek, getPlanResults, getPlaybook, nextWeekOf, formatWeekRange, syncOutcomeTasks,
 } from '../utils/weeklyReset';

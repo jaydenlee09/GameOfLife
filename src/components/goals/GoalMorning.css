@@ -1,0 +1,58 @@
+.gm-asks, .gm-goals { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+
+.gm-ask, .gm-goal { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.gm-ask-title { min-width: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.gm-yesno { flex-shrink: 0; display: flex; gap: 0.4rem; }
+.gm-yesno .cd-seg-btn { min-width: 62px; }
+
+.gm-goal {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--separator);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.gm-goal.is-picked { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-wash); }
+.gm-goal-main { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.gm-goal-title { font-size: 0.92rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.gm-goal-sub { font-size: 0.78rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.gm-pick { flex-shrink: 0; }
+
+.gm-win-note { display: flex; align-items: center; gap: 0.4rem; margin: 0.6rem 0 0; font-size: 0.78rem; color: var(--accent); }
+.gm-win-note span { min-width: 0; overflow-wrap: anywhere; }
+.gm-win-note svg { flex-shrink: 0; }
+.gm-win-note button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: 50%; background: none; color: var(--text-tertiary); cursor: pointer; }
+.gm-win-note button:hover { color: var(--text-primary); background: var(--bg-elevated-3); }
+
+@media (max-width: 560px) {
+  .gm-goal { flex-direction: column; align-items: stretch; gap: 0.55rem; }
+  .gm-pick { justify-content: center; min-height: 40px; }
+}
+
+/* The journal's two-column layout on wide screens */
+@media (min-width: 1400px) {
+  .cd-a-goalask { grid-area: goalask; }
+  .cd-a-mgoals { grid-area: mgoals; }
+  .cd-body--m-wake:has(.cd-a-goalask) {
+    grid-template-areas:
+      "title title"
+      "sleep rested"
+      "goalask goalask"
+      "promise promise"
+      "nav nav";
+  }
+  .cd-body--m-focus:has(.cd-a-mgoals) {
+    grid-template-areas:
+      "title title"
+      "mgoals mgoals"
+      "win top3"
+      "nav nav";
+  }
+  .cd-body--m-focus:has(.cd-a-mgoals):has(.cd-a-read) {
+    grid-template-areas:
+      "title title"
+      "read read"
+      "mgoals mgoals"
+      "win top3"
+      "nav nav";
+  }
+}

@@ -5,7 +5,7 @@ import {
   Trophy, BarChart3, Target, ListChecks, FlaskConical, CalendarClock, Construction, Lightbulb, CalendarCheck,
   Pencil, Flag, ArrowUpRight, ArrowDownRight, Sun, Compass,
 } from 'lucide-react';
-import { Block, Segmented } from '../dailyLog/CloseDayFlow';
+import { Block, Segmented } from '../dailyLog/Blocks';
 import ResetGoals from './ResetGoals';
 import {
   STEP_KEYS, STEP_META, getStepStatus, getFirstOpenStep, getWeekScores, getWeekInsights, getPlanResults,

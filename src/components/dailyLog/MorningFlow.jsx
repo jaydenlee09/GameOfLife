@@ -5,7 +5,8 @@ import {
   Target, ShieldAlert, Compass, CalendarPlus, CalendarCheck, Play, Pencil, Lock, CheckSquare, Sparkles, LoaderCircle,
   Bell, X, RotateCcw, AlertTriangle, RefreshCw,
 } from 'lucide-react';
-import { Block } from './CloseDayFlow';
+import { Block } from './Blocks';
+import { YesterdayGoals, MorningGoals, WinGoalNote } from '../goals/GoalMorning';
 import { CoachRead, WinCheckCard } from './MorningCoach';
 import { SleepInput, EnergyPicker, ENERGY_LABELS } from './HealthQuick';
 import {
@@ -33,11 +34,11 @@ const formatDayLabel = (dateKey) => {
 const nowMs = () => Date.now();
 const formatTime = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-const SUGGESTION_ICON = { coach: Sparkles, week: Target, goal: Flag, task: Star };
+const SUGGESTION_ICON = { coach: Sparkles, week: Target, task: Star };
 
 // ─── Steps ────────────────────────────────────────────────────────────────────
 
-const WakeStep = ({ morning, setMorning, todayKey, healthLog, setHealthLog, commitment }) => (
+const WakeStep = ({ morning, setMorning, todayKey, healthLog, setHealthLog, commitment, goalAsk }) => (
   <>
     <Block Icon={Moon} title="Last night’s sleep" hint="9h+ counts toward today’s score" area="sleep">
       <SleepInput todayKey={todayKey} healthLog={healthLog} setHealthLog={setHealthLog} />
@@ -47,6 +48,8 @@ const WakeStep = ({ morning, setMorning, todayKey, healthLog, setHealthLog, comm
       <EnergyPicker value={morning.energy} onChange={(energy) => setMorning({ energy })} label="How rested do you feel" />
       <span className="hq-hint mj-hint">{morning.energy ? ENERGY_LABELS[morning.energy] : '1 drained · 5 great'}</span>
     </Block>
+
+    {goalAsk}
 
     {commitment.status !== 'none' && (
       <Block Icon={Handshake} title="Last night you promised" area="promise">
@@ -121,9 +124,11 @@ const TopThree = ({ todos, setTodos, todayKey }) => {
   );
 };
 
-const FocusStep = ({ morning, setMorning, suggestions, todos, setTodos, todayKey, coachRead }) => (
+const FocusStep = ({ morning, setMorning, suggestions, todos, setTodos, todayKey, coachRead, goals, goalData, now }) => (
   <>
     {coachRead}
+
+    <MorningGoals goals={goals} goalData={goalData} winGoalId={morning.winGoalId} onPick={setMorning} now={now} />
 
     <Block Icon={Flag} title="Today is a win if I…" hint="Just one thing" area="win">
       <input
@@ -131,7 +136,7 @@ const FocusStep = ({ morning, setMorning, suggestions, todos, setTodos, todayKey
         className="cd-input cd-input--big"
         value={morning.win || ''}
         placeholder="finish the first draft of my essay"
-        onChange={(e) => setMorning({ win: e.target.value })}
+        onChange={(e) => setMorning({ win: e.target.value, ...(e.target.value.trim() ? {} : { winGoalId: null }) })}
         autoFocus={!morning.win && FINE_POINTER}
       />
       {!morning.win?.trim() && suggestions.length > 0 && (
@@ -139,13 +144,14 @@ const FocusStep = ({ morning, setMorning, suggestions, todos, setTodos, todayKey
           {suggestions.map((s) => {
             const Icon = SUGGESTION_ICON[s.source];
             return (
-              <button key={s.text} type="button" className="cd-chip" onClick={() => setMorning({ win: s.text })}>
+              <button key={s.text} type="button" className="cd-chip" onClick={() => setMorning({ win: s.text, winGoalId: null })}>
                 <Icon size={13} /> {s.text}
               </button>
             );
           })}
         </div>
       )}
+      {!!morning.win?.trim() && <WinGoalNote goals={goals} winGoalId={morning.winGoalId} onClear={() => setMorning({ winGoalId: null })} />}
     </Block>
 
     <TopThree todos={todos} setTodos={setTodos} todayKey={todayKey} />
@@ -402,7 +408,7 @@ const LockedIn = ({ morning, todayKey, todos, setTodos, identityRun, plannedToda
 
 const MorningFlow = ({
   todayKey, entry, updateField, logs, commitmentArchive, healthLog, setHealthLog,
-  todos = [], setTodos, goals, northStar, weekPriority, calendarEvents,
+  todos = [], setTodos, goals, setGoals, goalData, northStar, weekPriority, calendarEvents,
   onPlanDay, onStartFocus, onNavigate, modeSwitch, ai = null, saveMorning,
 }) => {
   const reduceMotion = useReducedMotion();
@@ -417,7 +423,7 @@ const MorningFlow = ({
   const index = MORNING_STEP_KEYS.indexOf(step);
 
   const commitment = getYesterdayCommitment(logs, commitmentArchive, now);
-  const suggestions = getWinSuggestions({ todos, goals, weekPriority, todayKey, coachOptions: morning.coach?.winOptions });
+  const suggestions = getWinSuggestions({ todos, weekPriority, todayKey, coachOptions: morning.coach?.winOptions });
   const patternLines = useMemo(() => getPatternLines(getMorningPatterns(logs, healthLog, todayKey)), [logs, healthLog, todayKey]);
   const plannedToday = expandEventsForDates(calendarEvents || [], [todayKey]).length > 0;
 
@@ -602,13 +608,17 @@ const MorningFlow = ({
               <h2 className="cd-title">{MORNING_STEP_META[step].title}</h2>
 
               {step === 'wake' && (
-                <WakeStep morning={morning} setMorning={setMorning} todayKey={todayKey} healthLog={healthLog} setHealthLog={setHealthLog} commitment={commitment} />
+                <WakeStep morning={morning} setMorning={setMorning} todayKey={todayKey} healthLog={healthLog} setHealthLog={setHealthLog} commitment={commitment}
+                  goalAsk={<YesterdayGoals goals={goals} setGoals={setGoals} goalData={goalData} todayKey={todayKey} />} />
               )}
               {step === 'focus' && (
                 <FocusStep
                   morning={morning}
                   setMorning={setMorning}
                   suggestions={suggestions}
+                  goals={goals}
+                  goalData={goalData}
+                  now={now}
                   todos={todos}
                   setTodos={setTodos}
                   todayKey={todayKey}

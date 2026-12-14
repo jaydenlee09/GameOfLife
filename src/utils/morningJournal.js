@@ -5,6 +5,7 @@
 // Saved on today's entry as `entry.morning` (all fields optional):
 //   energy    1-5, how rested you woke up (the night's Body card has its own energy)
 //   win       "Today is a win if I…" — the one thing that makes today count
+//   winGoalId the goal `win` is for, when it was picked from one ("Did it" counts for it)
 //   obstacle  the "If…" half: what's most likely to knock you off track. With
 //             `ifMoment` (every entry written since 2026-11-09) it's the moment
 //             itself ("I reach for my phone") and reads "If ___, I will ___";
@@ -21,7 +22,6 @@
 // night routine's sleep card, so the Daily Score sees it either way.
 
 import { getDayMode } from './homeUtils';
-import { getFocusGoal, getNextStep } from './goalUtils';
 import { shiftDateKey, SLEEP_MIN_HOURS } from './scoreUtils';
 
 export const MORNING_STEP_KEYS = ['wake', 'focus', 'lockIn'];
@@ -68,10 +68,10 @@ export const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s
 
 /**
  * One-tap answers for "Today is a win if I…", most important first: this week's
- * #1 priority, the focus goal's next step, then today's starred tasks. At most 3,
+ * #1 priority, then today's starred tasks (goals have their own card). At most 3,
  * after the coach's options when there are any (at most 4 in all).
  */
-export const getWinSuggestions = ({ todos = [], goals = [], weekPriority, todayKey, coachOptions = [] }) => {
+export const getWinSuggestions = ({ todos = [], weekPriority, todayKey, coachOptions = [] }) => {
   const out = [];
   const add = (source, text) => {
     const t = lowerFirst(trim(text));
@@ -79,11 +79,6 @@ export const getWinSuggestions = ({ todos = [], goals = [], weekPriority, todayK
   };
   coachOptions.forEach((text) => add('coach', text));
   add('week', weekPriority);
-  const goal = getFocusGoal(goals);
-  if (goal) {
-    const next = getNextStep(goal, todos);
-    add('goal', next ? next.text : `move “${goal.title}” forward`);
-  }
   todos.filter((t) => !t.completed && t.topDate === todayKey).forEach((t) => add('task', t.text));
   return out.slice(0, coachOptions.length ? 4 : 3);
 };

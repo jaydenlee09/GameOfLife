@@ -445,6 +445,42 @@ export const getActiveGoals = (goals) => (goals || []).filter((g) => !g.complete
 /** Up to `limit` goals to keep in front of you: the pinned ones, topped up by soonest deadline. */
 export const getFocusGoals = (goals, limit = FOCUS_GOAL_LIMIT) => getActiveGoals(goals).slice(0, limit);
 
+/** The goals Close the Day asks about: the focus ones plus every other repeating one. */
+export const getNightlyGoals = (goals) => {
+  const active = getActiveGoals(goals);
+  return active.filter((g, i) => i < FOCUS_GOAL_LIMIT || g.weeklyTarget);
+};
+
+/**
+ * Repeating goals the morning asks about yesterday. Skipped when work already counted
+ * for that day or it was answered that night; one answered this morning stays, so a
+ * wrong tap can be fixed.
+ */
+export const goalsToAskAbout = (goals, data, todayKey) => {
+  const yesterday = shiftKey(todayKey, -1);
+  return getActiveGoals(goals).filter((g) => {
+    if (!g.weeklyTarget || !(g.createdAt && goalDateKey(new Date(g.createdAt)) <= yesterday)) return false;
+    const said = g.checkins?.[yesterday];
+    if (said && goalDateKey(new Date(said)) < todayKey) return false;
+    return !getGoalEvents(g, data).some((e) => e.date === yesterday && e.kind !== 'checkin');
+  });
+};
+
+/** "3 of 5 this week", "2 of 4 milestones", "7/12 books", else the deadline. */
+export const progressText = (goal, p, now) => {
+  if (p.kind === 'weekly') return `${p.done} of ${p.total} this week`;
+  if (p.kind === 'milestones') return `${p.done} of ${p.total} milestones`;
+  if (p.kind === 'numeric') return `${p.done}/${p.total}${goal.unit ? ` ${goal.unit}` : ''}`;
+  return goal.deadline ? deadlineLabel(goal, now) : '';
+};
+
+/** The goal's next step as "Today is a win if I …". */
+export const winTextForGoal = (goal, todos) => {
+  const next = getNextStep(goal, todos)?.text;
+  if (next) return /^[A-Z][a-z]/.test(next) ? next[0].toLowerCase() + next.slice(1) : next;
+  return goal.weeklyTarget ? `keep “${goal.title}”` : `move “${goal.title}” forward`;
+};
+
 /** The single goal to focus on (Close the Day prompts, lesson ideas). */
 export const getFocusGoal = (goals) => getActiveGoals(goals)[0] || null;
 

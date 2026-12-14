@@ -14,14 +14,16 @@ import {
 } from '../../utils/closeDay';
 import { getHabitLeak } from '../../utils/logPatterns';
 import { getYesterdayCommitment } from '../../utils/homeUtils';
-import { getFocusGoal, getFocusGoals, getGoalActivity, setGoalCheckin, lastMovedLabel } from '../../utils/goalUtils';
+import { getFocusGoal, getNightlyGoals, getGoalActivity, getGoalProgress, progressText, setGoalCheckin, lastMovedLabel } from '../../utils/goalUtils';
 import { getPendingCheckIns } from '../../utils/calendarUtils';
 import { computeDailyScore, computeStreak, scoreColor, shiftDateKey, STREAK_THRESHOLD } from '../../utils/scoreUtils';
 import { xpForScore } from '../../utils/xpUtils';
 import { entryHasContent, entryFingerprint } from '../../utils/logReview';
 import { getExperimentTicks } from '../../utils/weeklyReset';
 import { getMondayOf } from '../../utils/statsInsights';
+import { Block, Segmented } from './Blocks';
 import HealthQuick from './HealthQuick';
+import { WinGoalNote } from '../goals/GoalMorning';
 import HabitChecklist from './HabitChecklist';
 import LogReviewSection from './LogReview';
 import LessonInsight from './LessonInsight';
@@ -51,35 +53,6 @@ const formatTime = (ms) => new Date(ms).toLocaleTimeString('en-US', { hour: 'num
 // ─── Small pieces ─────────────────────────────────────────────────────────────
 
 // `area` names the block's slot in the monitor layout (CloseDay.css, >= 1400px).
-export const Block = ({ Icon, title, hint, children, className = '', area }) => (
-  <section className={`cd-block ${area ? `cd-a-${area} ` : ''}${className}`}>
-    {title && (
-      <header className="cd-block-head">
-        <h3 className="cd-block-title">{Icon && <Icon size={16} />} {title}</h3>
-        {hint && <span className="cd-block-hint">{hint}</span>}
-      </header>
-    )}
-    {children}
-  </section>
-);
-
-export const Segmented = ({ options, value, onChange, label }) => (
-  <div className="cd-seg" role="radiogroup" aria-label={label}>
-    {options.map(o => (
-      <button
-        key={o.value}
-        type="button"
-        role="radio"
-        aria-checked={value === o.value}
-        className={`cd-seg-btn cd-seg-btn--${o.tone || 'neutral'}${value === o.value ? ' active' : ''}`}
-        onClick={() => onChange(o.value)}
-      >
-        {o.label}
-      </button>
-    ))}
-  </div>
-);
-
 /** 1-3 text inputs over a fixed 3-slot array; starts with one row and grows on "Add another". */
 const ListInputs = ({ values, onChangeAt, placeholders, addLabel, autoFocusFirst }) => {
   const arr = [0, 1, 2].map(i => values?.[i] || '');
@@ -157,7 +130,7 @@ const HoldToCommit = ({ disabled, onCommit }) => {
 
 // ─── Steps ────────────────────────────────────────────────────────────────────
 
-const LookBackStep = ({ lookBack, entry, todayKey, updateField, onResolveCommitment }) => {
+const LookBackStep = ({ lookBack, entry, todayKey, updateField, onWinResult, goals, onResolveCommitment }) => {
   const { commitment, carry, focus, win, ifThen } = lookBack;
   const planCheck = ifThen && (
     <>
@@ -187,13 +160,14 @@ const LookBackStep = ({ lookBack, entry, todayKey, updateField, onResolveCommitm
           <Segmented
             label="Did you do this morning's win?"
             value={entry.morning?.result || null}
-            onChange={result => updateField('morning', { ...entry.morning, result })}
+            onChange={result => onWinResult(result)}
             options={[
               { value: 'yes', label: 'Did it', tone: 'success' },
               { value: 'partly', label: 'Partly', tone: 'warning' },
               { value: 'no', label: 'Not today', tone: 'neutral' },
             ]}
           />
+          <WinGoalNote goals={goals} winGoalId={entry.morning?.winGoalId} />
           {planCheck && <div className="mj-plan-check">{planCheck}</div>}
         </Block>
       )}
@@ -248,12 +222,12 @@ const LookBackStep = ({ lookBack, entry, todayKey, updateField, onResolveCommitm
 };
 
 /**
- * "Did you move a goal today?" — one tap per focus goal. Work already linked to
+ * "Did you move a goal today?" — one tap per focus goal and repeating goal. Work already linked to
  * the goal (a task, focus session, block, habit) ticks it automatically; a tap
  * records a manual check-in for the rest. No XP: that comes from the work itself.
  */
 const GoalCheckIn = ({ goals, setGoals, goalData, todayKey, now }) => {
-  const focus = getFocusGoals(goals);
+  const focus = getNightlyGoals(goals);
   if (!focus.length || !setGoals) return null;
   const toggle = (goal, on) => setGoals(prev => prev.map(g => (g.id === goal.id ? setGoalCheckin(g, todayKey, on) : g)));
   return (
@@ -274,7 +248,7 @@ const GoalCheckIn = ({ goals, setGoals, goalData, todayKey, now }) => {
               <span className="habit-checkin-name">{g.title}</span>
             </button>
             <div className="habit-checkin-meta">
-              <span className="cd-goal-meta">{activity.autoMovedToday ? 'Counted' : done ? 'Moved today' : lastMovedLabel(activity)}</span>
+              <span className="cd-goal-meta">{activity.autoMovedToday ? 'Counted' : g.weeklyTarget ? progressText(g, getGoalProgress(g, activity), now) : done ? 'Moved today' : lastMovedLabel(activity)}</span>
             </div>
           </div>
         );
@@ -356,7 +330,7 @@ const CheckInStep = ({ entry, updateField, todayKey, habits, habitHandlers, onTo
         <HabitChecklist habits={habits} todayKey={todayKey} onToggleHabitDay={onToggleHabitDay} {...habitHandlers} />
       </Block>
 
-      {getFocusGoals(goalCheckIn.goals).length > 0 && (
+      {getNightlyGoals(goalCheckIn.goals).length > 0 && (
         <Block Icon={Flag} title="Did you move a goal today?" hint="Tap the ones you did" area="goals">
           <GoalCheckIn todayKey={todayKey} {...goalCheckIn} />
         </Block>
@@ -773,6 +747,14 @@ const CloseDayFlow = ({
   const scrollToTop = () => rootRef.current?.scrollIntoView({ block: 'start' });
 
   // Tonight's question: frozen once answered, otherwise picked per date (and shufflable).
+  // A win picked from a goal checks that goal in too, and takes it back if the answer changes.
+  const setWinResult = (result) => {
+    const { winGoalId, result: was } = entry.morning || {};
+    updateField('morning', { ...entry.morning, result });
+    if (!winGoalId || !setGoals || (result === 'yes') === (was === 'yes')) return;
+    setGoals(prev => prev.map(g => (g.id === winGoalId ? setGoalCheckin(g, todayKey, result === 'yes') : g)));
+  };
+
   const focusGoal = getFocusGoal(goals, now);
   const [shuffle, setShuffle] = useState(0);
   const prompt = entry.prompt?.text
@@ -891,7 +873,7 @@ const CloseDayFlow = ({
               <h2 className="cd-title">{STEP_META[current].title}</h2>
 
               {current === 'lookBack' && (
-                <LookBackStep lookBack={lookBack} entry={entry} todayKey={todayKey} updateField={updateField} onResolveCommitment={onResolveCommitment} />
+                <LookBackStep lookBack={lookBack} entry={entry} todayKey={todayKey} updateField={updateField} onWinResult={setWinResult} goals={goals} onResolveCommitment={onResolveCommitment} />
               )}
               {current === 'checkIn' && (
                 <CheckInStep
