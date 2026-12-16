@@ -11,6 +11,7 @@ import { getTool } from './assistantTools';
 import EMOTIONS from './logMeta';
 import { taskLabelsCompletedOn } from './taskUtils';
 import { describeMorning } from './morningJournal';
+import { describeBlockers, hasBlockers } from './blockers';
 
 // Reviews kept in the synced `gameOfLife_logReviews` key (one Firestore doc).
 export const LOG_REVIEW_LIMIT = 120;
@@ -30,6 +31,7 @@ export const entryHasContent = (entry) => !!entry && (
   || !!entry.commitment?.trim()
   || entry.dayRating > 0
   || !!entry.prompt?.answer?.trim()
+  || hasBlockers(entry)
 );
 
 /**
@@ -49,6 +51,7 @@ export const entryFingerprint = (entry) => {
   const extra = {
     ...(entry?.dayRating ? { dayRating: entry.dayRating } : {}),
     ...(entry?.prompt?.answer?.trim() ? { prompt: entry.prompt.answer.trim() } : {}),
+    ...(hasBlockers(entry) ? { blockers: describeBlockers(entry) } : {}),
     ...(entry?.loopCheck?.result ? { loop: entry.loopCheck.result } : {}),
   };
   return JSON.stringify(Object.keys(extra).length ? [...parts, extra] : parts);
@@ -94,6 +97,7 @@ export const buildReviewContext = (state, dateKey) => {
       commitmentForTomorrow: entry.commitment?.trim() || null,
       dayRatingOutOf10: entry.dayRating || null,
       nightlyQuestion: entry.prompt?.answer?.trim() ? { question: entry.prompt.text, answer: entry.prompt.answer.trim() } : null,
+      whatGotInTheWay: describeBlockers(entry),
       workedOnLastImprove: entry.loopCheck?.result ? { item: entry.loopCheck.text, answer: entry.loopCheck.result } : null,
     },
     dailyScore: {
@@ -151,6 +155,7 @@ RULES:
 - Compare against the last 7 days where it adds insight (e.g. "third day this week under 7h sleep").
 - If what they wrote and the data disagree (e.g. proud of a workout, but none logged), point it out gently.
 - If entry.morningJournal is set, judge the day against it: did they do the thing they said would make today a win, and did their if-then plan hold?
+- If entry.whatGotInTheWay is set, say when the same cause shows up in priorJournalEntries too, and aim tomorrowFocus at it.
 - This is a report. You cannot take actions, so don't offer to schedule or create anything.`;
 
 const toList = (value, max) => clean(value).slice(0, max);

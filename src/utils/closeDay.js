@@ -1,13 +1,14 @@
 // ─── Daily Log: "Close the Day" ───────────────────────────────────────────────
 // The night routine the Daily Log walks through for today's entry. Everything in
-// here is pure (no React, no storage) so the step rules, the carry-forward loop,
-// and the nightly prompt can be checked in plain node.
+// here is pure (no React, no storage) so the step rules and the carry-forward loop
+// can be checked in plain node.
 //
 // Entry fields the routine adds (all optional, so older entries keep working):
 //   dayRating  1-10, how the day felt (separate from the computed Daily Score)
 //   loopCheck  { from, text, result: 'yes' | 'partly' | 'no' } — did you work on
 //              the last entry's "improve" item?
-//   prompt     { id, text, answer } — tonight's rotating question, text frozen
+//   blockers   { ids, note } — what got in the way (see blockers.js)
+//   prompt     { id, text, answer } — the old rotating question, no longer asked
 //   closedAt   ms timestamp of the last "Close the day"
 
 import { shiftDateKey } from './scoreUtils';
@@ -85,67 +86,11 @@ export const getSteps = (lookBack) => STEP_KEYS.filter((key) => key !== 'lookBac
 /** Where to open: the first unfinished step, or Finish when everything is done. */
 export const getFirstOpenStep = (steps, status) => steps.find((key) => !status[key]) || 'finish';
 
-// ─── Tonight's prompt ─────────────────────────────────────────────────────────
-
-// `needs` gates templated prompts on data the user actually has.
-export const PROMPTS = [
-  { id: 'energy', text: 'What gave you energy today, and what drained it?' },
-  { id: 'redo', text: 'If you could replay one hour of today, which would it be and what would you change?' },
-  { id: 'avoid', text: 'What did you avoid today? What made it feel hard?' },
-  { id: 'proud-quiet', text: 'What’s one small thing you did right that nobody saw?' },
-  { id: 'time', text: 'Where did your time actually go today? Was that the plan?' },
-  { id: 'excuse', text: 'What excuse did you hear yourself make today? Is it true?' },
-  { id: 'people', text: 'Who made your day better, and did you tell them?' },
-  { id: 'fear', text: 'What would you do tomorrow if you weren’t afraid of doing it badly?' },
-  { id: 'focus', text: 'When were you most focused today? What made that possible?' },
-  { id: 'distract', text: 'What pulled you off track today, and how could you see it coming next time?' },
-  { id: 'body', text: 'How did your body feel today, and what was it telling you?' },
-  { id: 'stop', text: 'What’s one thing you should stop doing?' },
-  { id: 'start', text: 'What’s one thing you’ve been putting off that would take under 20 minutes?' },
-  { id: 'future', text: 'Will today matter a year from now? Which part?' },
-  { id: 'advice', text: 'What advice would you give a friend who had your day?' },
-  { id: 'enough', text: 'What did you do today that was “good enough” but could have been great?' },
-  { id: 'surprise', text: 'What surprised you today?' },
-  { id: 'phone', text: 'When did you reach for your phone without deciding to? What were you avoiding?' },
-  { id: 'hard-thing', text: 'What was the hardest thing you did today?' },
-  { id: 'kept', text: 'Where did you keep a promise to yourself today, even a tiny one?' },
-  { id: 'mood', text: 'What moment changed your mood today, for better or worse?' },
-  { id: 'learn-more', text: 'What do you want to understand better by the end of this week?' },
-  { id: 'gratitude', text: 'What are you grateful for tonight that you took for granted this morning?' },
-  { id: 'system', text: 'What made today easier or harder than it needed to be? Can you set that up on purpose?' },
-  { id: 'north-star', text: 'What did you do today that the person you’re becoming would do?', needs: 'northStar' },
-  { id: 'north-star-gap', text: 'Where did today pull you away from your North Star?', needs: 'northStar' },
-  { id: 'goal-step', text: 'What’s the next smallest step on “{goal}”?', needs: 'goal' },
-  { id: 'goal-block', text: 'What’s really in the way of “{goal}” right now?', needs: 'goal' },
-];
-
-// Small, stable string hash (djb2) so the same date always picks the same prompt.
+// Small, stable string hash (djb2) so the same date always picks the same lesson.
 const hash = (str) => {
   let h = 5381;
   for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
   return h;
-};
-
-/**
- * Tonight's question. Deterministic per date (every device agrees), never the same
- * as `lastId` (the previous entry's prompt), and templated prompts only appear
- * when there's a North Star / focus goal to fill them with.
- */
-export const pickPrompt = (dateKey, { northStar, goalTitle, lastId } = {}) => {
-  const pool = PROMPTS.filter((p) => !p.needs || (p.needs === 'northStar' ? !!northStar : !!goalTitle));
-  let index = hash(dateKey) % pool.length;
-  if (pool[index].id === lastId) index = (index + 1) % pool.length;
-  const prompt = pool[index];
-  return { id: prompt.id, text: prompt.text.replace('{goal}', goalTitle || '') };
-};
-
-/** The prompt id the most recent earlier entry used (within the last week), so two nights don't repeat. */
-export const getLastPromptId = (logs, todayKey) => {
-  for (let i = 1; i <= 7; i++) {
-    const id = logs?.[shiftDateKey(todayKey, -i)]?.prompt?.id;
-    if (id) return id;
-  }
-  return null;
 };
 
 // ─── Lessons ──────────────────────────────────────────────────────────────────
@@ -185,10 +130,10 @@ export const pickResurfacedLesson = (logs, todayKey) => {
 
 /**
  * Up to 3 commitment ideas: the "Help me improve" step (while it still matches
- * tonight's notes), tonight's "improve" items, the focus goal's next milestone,
+ * tonight's notes), the plan for what got in the way, tonight's "improve" items, the focus goal's next milestone,
  * and tonight's pattern flags. Deduplicated, case-insensitively.
  */
-export const getCommitmentSuggestions = ({ entry, goals, now, flags = [] }) => {
+export const getCommitmentSuggestions = ({ entry, goals, now, flags = [], blocker = null }) => {
   const out = [];
   const add = (source, text) => {
     const t = text?.trim();
@@ -198,6 +143,7 @@ export const getCommitmentSuggestions = ({ entry, goals, now, flags = [] }) => {
   if (coach?.cue && coach?.action && coach.forText === clean(entry?.improve).join('\n')) {
     add('coach', composeIfThen(coach.cue, coach.action));
   }
+  if (blocker) add('blocker', composeIfThen(blocker.cue, blocker.action));
   clean(entry?.improve).forEach((t) => add('improve', t));
   const goal = getFocusGoal(goals, now);
   if (goal) {

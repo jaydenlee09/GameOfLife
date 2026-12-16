@@ -31,6 +31,7 @@ import { CATEGORY_IDS, CATEGORY_GUIDE, aiCategoryFields, isHexColor } from './bl
 import { carriedDays, isTop } from './taskUtils';
 import { tagsOf, resolveTags, knownTags, canonicalTag, TAGS_PER_TASK } from './taskTags';
 import { describeMorning } from './morningJournal';
+import { describeBlockers } from './blockers';
 
 // How the user said a no-phone block went, when it wasn't simply done ("partly", "skipped: Distracted").
 const checkInOf = (ev) => {
@@ -416,7 +417,7 @@ const READ_TOOLS = [
   },
   {
     name: 'get_journal',
-    description: 'Daily Log journal entries (morning journal: what makes the day a win, if-then plan, who they want to be that day, and whether they did the win; then the night: emotions, proud of, wants to improve, learned, free notes, commitment for tomorrow, 1-10 day rating, nightly question answer, whether they worked on the last improve item) for a date range (default last 7 days).',
+    description: 'Daily Log journal entries (morning journal: what makes the day a win, if-then plan, who they want to be that day, and whether they did the win; then the night: emotions, proud of, wants to improve, learned, free notes, commitment for tomorrow, 1-10 day rating, what got in the way that day, nightly question answer (older entries), whether they worked on the last improve item) for a date range (default last 7 days).',
     parameters: OBJ(DATE_RANGE),
     run: (args, { state }) => {
       const today = getLocalDateKey(0);
@@ -434,6 +435,7 @@ const READ_TOOLS = [
           ...(e.notes?.trim() ? { notes: e.notes } : {}),
           ...(e.commitment?.trim() ? { commitmentForNextDay: e.commitment } : {}),
           ...(e.dayRating ? { dayRating: e.dayRating } : {}),
+          ...(describeBlockers(e) ? { whatGotInTheWay: describeBlockers(e) } : {}),
           ...(e.prompt?.answer?.trim() ? { nightlyQuestion: { question: e.prompt.text, answer: e.prompt.answer } } : {}),
           ...(e.loopCheck?.result ? { workedOnLastImprove: { item: e.loopCheck.text, answer: e.loopCheck.result } } : {}),
         };

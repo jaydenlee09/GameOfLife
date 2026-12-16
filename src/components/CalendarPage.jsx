@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import './CalendarPage.css';
 import { ChevronLeft, ChevronRight, Plus, Pencil, Trash2, X, PhoneOff, Copy, Check, Circle, ListChecks, NotebookText, Repeat, Play, Sparkles, Palette, CalendarPlus, Target, ChevronDown, SkipForward, Link2, Contrast } from 'lucide-react';
 import EMOTIONS from '../utils/logMeta';
+import { describeBlockers, hasBlockers } from '../utils/blockers';
 import {
   toDateKey, buildDayEventTargetMs, fmtRemaining,
   normalizeEvent, expandEventsForDates, expandNoPhoneForDates, isInstanceCompleted,
@@ -128,6 +129,7 @@ const hasLogContent = (entry) => {
     (entry.proud && entry.proud.some((v) => v && v.trim())) ||
     (entry.improve && entry.improve.some((v) => v && v.trim())) ||
     (entry.learned && entry.learned.trim()) ||
+    hasBlockers(entry) ||
     (entry.notes && entry.notes.trim()) ||
     (entry.commitment && entry.commitment.trim())
   );
@@ -2565,6 +2567,12 @@ export default function CalendarPage({
                     <ul className="cal-logview-list">
                       {improveItems.map((t, i) => <li key={i}>{t}</li>)}
                     </ul>
+                  </div>
+                )}
+                {hasBlockers(entry) && (
+                  <div className="cal-logview-section">
+                    <span className="cal-logview-label">Got in the way</span>
+                    <p className="cal-logview-text">{describeBlockers(entry)}</p>
                   </div>
                 )}
                 {entry.learned?.trim() && (

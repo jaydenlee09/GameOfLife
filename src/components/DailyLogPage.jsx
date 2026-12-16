@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ChevronLeft, ChevronRight, X, Trophy, CheckSquare, MessageCircle,
-  TrendingUp, Lightbulb, PenLine, Target, Moon, Sun, Check,
+  TrendingUp, Lightbulb, PenLine, Target, Moon, Sun, Check, ShieldAlert,
 } from 'lucide-react';
 import './DailyLogPage.css';
 import EMOTIONS from '../utils/logMeta';
@@ -17,6 +17,7 @@ import { entryHasContent } from '../utils/logReview';
 import { scoreColor } from '../utils/scoreUtils';
 import { getLessons } from '../utils/closeDay';
 import { defaultLogView, hasMorning, morningIfThen, WIN_RESULT_LABELS, PLAN_HELD_LABELS } from '../utils/morningJournal';
+import { describeBlockers, hasBlockers } from '../utils/blockers';
 import CloseDayFlow from './dailyLog/CloseDayFlow';
 import MorningFlow from './dailyLog/MorningFlow';
 import LogReviewSection from './dailyLog/LogReview';
@@ -550,7 +551,6 @@ const DailyLogPage = ({
             goalWeek={goalWeek}
             todos={todos}
             pomodoroSessions={pomodoroSessions}
-            northStar={northStar}
             logPatterns={logPatterns}
             xpLog={xpLog}
             calendarEvents={calendarEvents}
@@ -678,7 +678,15 @@ const DailyLogPage = ({
                 <ImproveCoach entry={currentEntry} onAskAssistant={onAskAssistant} />
               </div>
 
-              {/* ── Nightly question ── */}
+              {/* ── What got in the way (answered that night) ── */}
+              {hasBlockers(currentEntry) && (
+                <div className="log-section">
+                  <h3 className="log-section-title"><ShieldAlert size={18} /> What got in the way</h3>
+                  <p className="cd-quote cd-quote--small">{describeBlockers(currentEntry)}</p>
+                </div>
+              )}
+
+              {/* ── Nightly question (entries from before "What got in the way") ── */}
               {currentEntry.prompt?.text && (
                 <div className="log-section">
                   <h3 className="log-section-title"><Moon size={18} /> {currentEntry.prompt.text}</h3>

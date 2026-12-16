@@ -2,19 +2,20 @@ import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   Check, ChevronLeft, ChevronRight, Moon, Plus, X, Trophy, TrendingUp, Lightbulb, PenLine, Target,
-  Repeat, HeartPulse, MessageCircle, Sparkles, Shuffle, History, AlertTriangle, LoaderCircle, Lock, Pencil, Flame,
+  Repeat, HeartPulse, MessageCircle, Sparkles, History, AlertTriangle, LoaderCircle, Lock, Pencil, Flame,
   CheckSquare, NotebookText, Handshake, PieChart, CalendarCheck, Flag, FlaskConical, Smartphone, ShieldAlert,
 } from 'lucide-react';
 import { PLAN_HELD_LABELS } from '../../utils/morningJournal';
 import EMOTIONS from '../../utils/logMeta';
 import {
   STEP_META, getLookBack, getSteps, getStepStatus, getFirstOpenStep, isCommitmentLocked,
-  pickPrompt, getLastPromptId, pickResurfacedLesson, getCommitmentSuggestions,
+  pickResurfacedLesson, getCommitmentSuggestions,
   parseIfThen, composeIfThen, explainScore,
 } from '../../utils/closeDay';
+import { getSlips, getTopBlocker } from '../../utils/blockers';
 import { getHabitLeak } from '../../utils/logPatterns';
 import { getYesterdayCommitment } from '../../utils/homeUtils';
-import { getFocusGoal, getNightlyGoals, getGoalActivity, getGoalProgress, progressText, setGoalCheckin, lastMovedLabel } from '../../utils/goalUtils';
+import { getNightlyGoals, getGoalActivity, getGoalProgress, progressText, setGoalCheckin, lastMovedLabel } from '../../utils/goalUtils';
 import { getPendingCheckIns } from '../../utils/calendarUtils';
 import { computeDailyScore, computeStreak, scoreColor, shiftDateKey, STREAK_THRESHOLD } from '../../utils/scoreUtils';
 import { xpForScore } from '../../utils/xpUtils';
@@ -29,6 +30,7 @@ import HabitChecklist from './HabitChecklist';
 import LogReviewSection from './LogReview';
 import LessonInsight from './LessonInsight';
 import ImproveCoach from './ImproveCoach';
+import BlockerCheck from './BlockerCheck';
 import './CloseDay.css';
 
 const COMMIT_HOLD_DURATION = 3000;
@@ -402,10 +404,9 @@ const PatternCards = ({ flags, habitLeak, commitmentLocked, onMakeHabit, onUseFo
   );
 };
 
-const ReflectStep = ({ entry, updateField, updateArrayField, todayKey, logs, prompt, onShufflePrompt, patterns, lessonHandlers, improveHandlers }) => {
+const ReflectStep = ({ entry, updateField, updateArrayField, todayKey, logs, slips, topBlocker, patterns, lessonHandlers, improveHandlers }) => {
   const [notesOpen, setNotesOpen] = useState(!!entry.notes?.trim());
   const resurfaced = useMemo(() => pickResurfacedLesson(logs, todayKey), [logs, todayKey]);
-  const answer = entry.prompt?.answer || '';
   return (
     <>
       <PatternCards {...patterns} />
@@ -420,6 +421,15 @@ const ReflectStep = ({ entry, updateField, updateArrayField, todayKey, logs, pro
         />
       </Block>
 
+      <BlockerCheck
+        blockers={entry.blockers}
+        onChange={blockers => updateField('blockers', blockers)}
+        slips={slips}
+        top={topBlocker}
+        onUseForTomorrow={patterns.onUseForTomorrow}
+        commitmentLocked={patterns.commitmentLocked}
+      />
+
       <Block Icon={TrendingUp} title="One thing to improve" hint="Tomorrow night will ask about it" area="improve">
         <ListInputs
           values={entry.improve}
@@ -433,23 +443,6 @@ const ReflectStep = ({ entry, updateField, updateArrayField, todayKey, logs, pro
           {...improveHandlers}
           onCommit={patterns.onUseForTomorrow}
           commitmentLocked={patterns.commitmentLocked}
-        />
-      </Block>
-
-      <Block area="prompt">
-        <div className="cd-prompt-head">
-          <span className="cd-prompt-kicker"><Moon size={13} /> Tonight’s question</span>
-          {!answer.trim() && (
-            <button type="button" className="cd-link" onClick={onShufflePrompt}><Shuffle size={13} /> Another</button>
-          )}
-        </div>
-        <p className="cd-prompt-text">{prompt.text}</p>
-        <textarea
-          className="cd-textarea"
-          rows={3}
-          value={answer}
-          placeholder="Write freely…"
-          onChange={e => updateField('prompt', { id: prompt.id, text: prompt.text, answer: e.target.value })}
         />
       </Block>
 
@@ -529,7 +522,7 @@ const TomorrowStep = ({ entry, updateField, todayKey, commitmentLocked, suggesti
           <div className="cd-chips">
             {suggestions.map(s => (
               <button key={s.text} type="button" className="cd-chip" onClick={() => pickSuggestion(s.text)}>
-                {s.source === 'coach' ? <Sparkles size={13} /> : s.source === 'goal' ? <Target size={13} /> : s.source === 'pattern' ? <AlertTriangle size={13} /> : <TrendingUp size={13} />}
+                {s.source === 'coach' ? <Sparkles size={13} /> : s.source === 'goal' ? <Target size={13} /> : s.source === 'blocker' ? <ShieldAlert size={13} /> : s.source === 'pattern' ? <AlertTriangle size={13} /> : <TrendingUp size={13} />}
                 {s.text}
               </button>
             ))}
@@ -728,7 +721,7 @@ const CloseDayFlow = ({
   todayKey, entry, updateField, updateArrayField, logs, logReviews, commitmentArchive,
   onResolveCommitment, onCommitmentLocked, habits, onToggleHabitDay, habitHandlers,
   healthLog, setHealthLog, foodLog, setFoodLog, foodPoints, setFoodPoints,
-  goals, setGoals, goalWeek, todos, pomodoroSessions, northStar, logPatterns, xpLog, calendarEvents, noPhoneBlocks = NO_BLOCKS, reviewingDate, onSubmitLog, onOpenAssistant, lessonHandlers, improveHandlers, onNavigate,
+  goals, setGoals, goalWeek, todos, pomodoroSessions, logPatterns, xpLog, calendarEvents, noPhoneBlocks = NO_BLOCKS, reviewingDate, onSubmitLog, onOpenAssistant, lessonHandlers, improveHandlers, onNavigate,
   experiment, modeSwitch,
 }) => {
   const reduceMotion = useReducedMotion();
@@ -750,7 +743,6 @@ const CloseDayFlow = ({
   // interrupt the scroll).
   const scrollToTop = () => rootRef.current?.scrollIntoView({ block: 'start' });
 
-  // Tonight's question: frozen once answered, otherwise picked per date (and shufflable).
   // A win picked from a goal checks that goal in too, and takes it back if the answer changes.
   const setWinResult = (result) => {
     const { winGoalId, result: was } = entry.morning || {};
@@ -759,23 +751,10 @@ const CloseDayFlow = ({
     setGoals(prev => prev.map(g => (g.id === winGoalId ? setGoalCheckin(g, todayKey, result === 'yes') : g)));
   };
 
-  const focusGoal = getFocusGoal(goals, now);
-  const [shuffle, setShuffle] = useState(0);
-  const prompt = entry.prompt?.text
-    ? entry.prompt
-    : pickPrompt(shuffle ? `${todayKey}#${shuffle}` : todayKey, {
-      northStar: northStar?.vision?.trim(),
-      goalTitle: focusGoal?.title,
-      lastId: getLastPromptId(logs, todayKey),
-    });
-  const shufflePrompt = () => {
-    if (entry.prompt?.text) updateField('prompt', null);
-    setShuffle(n => n + 1);
-  };
-
   const flags = logPatterns?.date === todayKey ? logPatterns.flags || [] : [];
   const habitLeak = useMemo(() => getHabitLeak(habits, todayKey), [habits, todayKey]);
-  const suggestions = getCommitmentSuggestions({ entry, goals, now, flags });
+  const topBlocker = getTopBlocker(logs, entry, todayKey);
+  const suggestions = getCommitmentSuggestions({ entry, goals, now, flags, blocker: topBlocker });
 
   const scoreInputs = { habits, xpLog, logs, commitmentArchive, healthLog, calendarEvents, noPhoneBlocks };
   const { score, breakdown } = computeDailyScore(scoreInputs, todayKey);
@@ -900,8 +879,8 @@ const CloseDayFlow = ({
                   updateArrayField={updateArrayField}
                   todayKey={todayKey}
                   logs={logs}
-                  prompt={prompt}
-                  onShufflePrompt={shufflePrompt}
+                  slips={getSlips({ entry, commitment, calendarEvents, todayKey })}
+                  topBlocker={topBlocker}
                   patterns={{ flags, habitLeak, commitmentLocked, onMakeHabit: habitHandlers.onAddHabit, onUseForTomorrow: applyToTomorrow }}
                   lessonHandlers={lessonHandlers}
                   improveHandlers={improveHandlers}

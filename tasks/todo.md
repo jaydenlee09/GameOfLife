@@ -1,6 +1,13 @@
 # Todo
 
-## BUILT 2026-12-13 (committed locally, not pushed): Goals that stay in front of you
+## BUILT 2026-12-15: "What got in the way?" replaces tonight's question
+
+- [x] Close the Day > Reflect: today's slips + tappable causes + optional line, 14-day count, if-then plan for tomorrow (`utils/blockers.js`, `BlockerCheck.jsx`).
+- [x] Saved as `entry.blockers { ids, note }`. Old question answers still show on past entries. No Daily Score change.
+- [x] Read by the nightly review, Help me improve, Weekly Reset, get_journal and the Claude connector (bundle rebuilt).
+- [x] Checked in the app at phone and desktop size; AI replies not tested (no working local Gemini key).
+
+## BUILT 2026-12-13 (pushed, live): Goals that stay in front of you
 
 Why: zero open goals today, so every goal surface is empty. 17 of 20 listed tasks carry a tag, 1 carries a goal. Mornings get
 filled in 14 of 14 days, the Weekly Reset finished 1 of 5 times. So: goals feed on tags, live in the morning journal, and APEX proposes them.

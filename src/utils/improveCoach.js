@@ -10,6 +10,7 @@ import { shiftDateKey } from './scoreUtils';
 import { getFocusGoal } from './goalUtils';
 import { expandEventsForDates } from './calendarUtils';
 import { composeIfThen } from './closeDay';
+import { describeBlockers } from './blockers';
 import EMOTIONS from './logMeta';
 
 const HISTORY_DAYS = 14;
@@ -21,7 +22,7 @@ export const IMPROVE_COACH_SCHEMA = {
   type: 'OBJECT',
   properties: {
     focus: STR('The one thing from their notes you are coaching them on, in 2-6 words. If they wrote several, pick the one that would make tomorrow better the most (usually the one that keeps coming back).'),
-    why: STR('2-3 sentences on what is most likely behind it, using their own data (repeats in recentImprove, whether they worked on it before, sleep, energy, mood). Honest and kind, no lecture. Max 60 words.'),
+    why: STR('2-3 sentences on what is most likely behind it, using their own data (repeats in recentImprove, what they said got in the way, whether they worked on it before, sleep, energy, mood). Honest and kind, no lecture. Max 60 words.'),
     tips: { type: 'ARRAY', items: STR('One practical tip, specific to them. Starts with a verb. Max 18 words.'), description: '2-3 tips.' },
     cue: STR('WHEN tomorrow: a specific moment or trigger, ideally an existing block from tomorrowBlocks or a daily routine ("I sit down at my desk at 9am"). Lowercase start, no leading "when". Max 12 words.'),
     action: STR('WHAT they will do: one small, concrete step that takes 2-30 minutes. Lowercase start, no leading "I will". Max 14 words.'),
@@ -65,6 +66,9 @@ export const buildCoachContext = (state, dateKey, now = new Date()) => {
   const recentImprove = past
     .map((date) => ({ date, items: clean(logs[date]?.improve) }))
     .filter((d) => d.items.length > 0);
+  const recentBlockers = past
+    .map((date) => ({ date, gotInTheWay: describeBlockers(logs[date]) }))
+    .filter((d) => d.gotInTheWay);
   // Each entry's loopCheck answers whether the previous note was worked on.
   const workedOnIt = past
     .map((date) => logs[date]?.loopCheck)
@@ -84,9 +88,11 @@ export const buildCoachContext = (state, dateKey, now = new Date()) => {
       ...(entry.emotions?.length ? { mood: entry.emotions.map(emotionLabel) } : {}),
       ...(health.sleepHours != null ? { sleepHours: Math.round(health.sleepHours * 10) / 10 } : {}),
       ...(health.energyLevel ? { energyOutOf5: health.energyLevel } : {}),
+      ...(describeBlockers(entry) ? { gotInTheWay: describeBlockers(entry) } : {}),
       ...(clean(entry.proud).length ? { wins: clean(entry.proud) } : {}),
     },
     recentImprove,
+    recentBlockers,
     workedOnIt,
     tomorrowBlocks,
     focusGoal: goal?.title || null,

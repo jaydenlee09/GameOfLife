@@ -22,6 +22,7 @@
 //   completedAt, stats          set when the week is locked in
 // Each Daily Log entry may carry experiment: { week, text, done } — the nightly tick.
 
+import { describeBlockers } from './blockers';
 import { computeDailyScore, getEarliestActivityKey, shiftDateKey, STREAK_THRESHOLD } from './scoreUtils';
 import { getMondayOf, getScoreLeaksForDays, getWeekDeltas } from './statsInsights';
 import { getActiveGoals, describeGoal, getGoalActivity } from './goalUtils';
@@ -320,6 +321,7 @@ export const buildResetContext = (state, reviewKey, todayKey, now = new Date()) 
         felt: (e.emotions || []).map(emotionLabel),
         proud: clean(e.proud).map((x) => cut(x, 120)),
         improve: clean(e.improve).map((x) => cut(x, 120)),
+        gotInTheWay: cut(describeBlockers(e), 160) || null,
         learned: cut(e.learned, 160) || null,
         commitment: cut(e.commitment, 120) || null,
         notes: cut(e.notes, 200) || null,
@@ -373,7 +375,7 @@ export const RESET_SCHEMA = {
   properties: {
     headline: STR('One-sentence verdict on the week, specific to it, with a number. Max 22 words.'),
     wins: LIST('2-4 real wins from the week, each citing what they did or wrote. One sentence each.'),
-    blockers: LIST('1-3 things that held them back, said plainly, each citing the data (a leak, a pattern, repeated "improve" items).'),
+    blockers: LIST('1-3 things that held them back, said plainly, each citing the data (a leak, a pattern, repeated "improve" items, a gotInTheWay cause that repeats).'),
     lessons: LIST('1-2 lessons to carry forward: principles about how they work best, drawn from this week. Not tasks.'),
     priority: STR('Next week\'s ONE priority: the outcome that would make it a good week. Specific, max 90 characters, no "and".'),
     priorityWhy: STR('One sentence on why this priority, tied to their North Star or a goal when it genuinely fits. Max 25 words.'),

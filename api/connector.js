@@ -1088,13 +1088,13 @@ var goalForTag = (goals, tag) => {
 };
 var syncTagGoals = (todos, goals) => {
   const list = todos || [];
-  const byId = new Map((goals || []).map((g) => [String(g.id), g]));
+  const byId2 = new Map((goals || []).map((g) => [String(g.id), g]));
   const tagged = [...new Set((goals || []).filter((g) => !g.completed && g.tag).map((g) => goalForTag(goals, g.tag)))];
   let changed = false;
   const next = list.map((t) => {
     const viaTag = t.goalVia === "tag";
     if (t.goalVia === "manual" || t.goalId != null && !viaTag) return t;
-    const current = viaTag ? byId.get(String(t.goalId)) : null;
+    const current = viaTag ? byId2.get(String(t.goalId)) : null;
     if (t.completed && current) return t;
     const goal = tagged.find((g) => hasTag(t, g.tag) && (!t.completed || t.completedAt && goalDateKey(new Date(t.completedAt)) >= goalDateKey(new Date(g.tagSince || g.createdAt || 0))));
     if (goal ? sameId(t.goalId, goal.id) : t.goalId == null) return t;
@@ -1433,6 +1433,32 @@ var describeMorning = (entry) => {
   return parts.join("; ");
 };
 
+// src/utils/blockers.js
+init_define_import_meta_env();
+var NO_BLOCKER = "none";
+var BLOCKERS = [
+  { id: "phone", label: "Phone", cue: "I reach for my phone without deciding to", action: "put it in another room" },
+  { id: "time", label: "Lost track of time", cue: "I start something", action: "set an alarm for when it has to end" },
+  { id: "tired", label: "Too tired", cue: "I feel too tired to start", action: "do a 5-minute version" },
+  { id: "toomuch", label: "Planned too much", cue: "I plan my day", action: "cut it down to the three things that matter" },
+  { id: "school", label: "Schoolwork ran over", cue: "I sit down to do schoolwork", action: "start with the hardest part" },
+  { id: "plans", label: "Plans changed", cue: "my plans change", action: "move the block to a new time right away" },
+  { id: "mood", label: "Didn\u2019t feel like it", cue: "I don\u2019t feel like starting", action: "do it for 2 minutes, then decide" },
+  { id: "stress", label: "Stress", cue: "I feel the pressure build", action: "take ten slow breaths before I carry on" },
+  { id: "unprepared", label: "Wasn\u2019t prepared", cue: "I finish dinner", action: "set out what I need for the next day" },
+  { id: "forgot", label: "Forgot", cue: "I finish my morning journal", action: "set a reminder for the thing I forget" }
+];
+var byId = (id) => BLOCKERS.find((b) => b.id === id);
+var causeIds = (entry) => (entry?.blockers?.ids || []).filter(byId);
+var hasBlockers = (entry) => !!entry?.blockers?.ids?.length || !!entry?.blockers?.note?.trim();
+var describeBlockers = (entry) => {
+  if (!hasBlockers(entry)) return null;
+  const note = entry.blockers.note?.trim();
+  const labels = entry.blockers.ids?.includes(NO_BLOCKER) ? "Nothing got in the way" : causeIds(entry).map((id) => byId(id).label).join(", ");
+  if (!labels) return note;
+  return note ? `${labels} (${note})` : labels;
+};
+
 // src/utils/assistantTools.js
 var checkInOf = (ev) => {
   const o = getBlockOutcome(ev);
@@ -1730,7 +1756,7 @@ var READ_TOOLS = [
   },
   {
     name: "get_journal",
-    description: "Daily Log journal entries (morning journal: what makes the day a win, if-then plan, who they want to be that day, and whether they did the win; then the night: emotions, proud of, wants to improve, learned, free notes, commitment for tomorrow, 1-10 day rating, nightly question answer, whether they worked on the last improve item) for a date range (default last 7 days).",
+    description: "Daily Log journal entries (morning journal: what makes the day a win, if-then plan, who they want to be that day, and whether they did the win; then the night: emotions, proud of, wants to improve, learned, free notes, commitment for tomorrow, 1-10 day rating, what got in the way that day, nightly question answer (older entries), whether they worked on the last improve item) for a date range (default last 7 days).",
     parameters: OBJ(DATE_RANGE),
     run: (args, { state }) => {
       const today = getLocalDateKey2(0);
@@ -1748,6 +1774,7 @@ var READ_TOOLS = [
           ...e.notes?.trim() ? { notes: e.notes } : {},
           ...e.commitment?.trim() ? { commitmentForNextDay: e.commitment } : {},
           ...e.dayRating ? { dayRating: e.dayRating } : {},
+          ...describeBlockers(e) ? { whatGotInTheWay: describeBlockers(e) } : {},
           ...e.prompt?.answer?.trim() ? { nightlyQuestion: { question: e.prompt.text, answer: e.prompt.answer } } : {},
           ...e.loopCheck?.result ? { workedOnLastImprove: { item: e.loopCheck.text, answer: e.loopCheck.result } } : {}
         };
